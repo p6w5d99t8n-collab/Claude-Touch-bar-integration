@@ -1071,6 +1071,124 @@ func images(to dir: String) {
 }
 
 /// Jede Sprache ist vollständig, passt überall hinein und lässt sich im laufenden Betrieb wechseln.
+/// Die Aufschlüsselungen von Kontext und Limit.
+func breakdown(to dir: String) {
+    let fm = FileManager.default, base = NSTemporaryDirectory() + "touchpet-teile-" + UUID().uuidString, root = base + "/projekte"
+    defer { try? fm.removeItem(atPath: base) }
+    func line(_ o: [String: Any]) -> String { String(decoding: try! JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys]), as: UTF8.self) + "\n" }
+    func write(_ path: String, _ text: String, add: Bool = false) {
+        try! fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        if add, let f = FileHandle(forWritingAtPath: path) { f.seekToEndOfFile(); f.write(Data(text.utf8)); try! f.close() } else { try! Data(text.utf8).write(to: URL(fileURLWithPath: path)) }
+    }
+    func note(_ type: String, _ more: [String: Any], side: Bool = false) -> String { line(["type": "attachment", "isSidechain": side, "attachment": more.merging(["type": type]) { $1 }]) }
+    func text(_ n: Int) -> String { String(repeating: "a", count: n) }
+
+    // Kontext: Längen werden zu Tokens
+    let file = root + "/p/a.jsonl", log = ContextLog()
+    write(file, line(["type": "user", "message": ["content": "nur Text: \"type\":\"prompt_snapshot\""]]))
+    check(log.parts(file) == nil && log.parts(root + "/fehlt.jsonl") == nil, "ohne Momentaufnahme unbekannt")
+    let own: [String: Any] = ["name": "Bash", "description": text(4000)], foreign: [String: Any] = ["name": "mcp__x__y", "description": text(3000)]
+    write(file, note("prompt_snapshot", ["systemPrompt": [text(3000), text(40)]]) + note("skill_listing", ["content": text(3000), "isInitial": true])
+        + note("mcp_instructions_delta", ["addedNames": ["x", "y"], "addedBlocks": [text(2960), text(296)], "removedNames": []]) + note("prompt_snapshot", ["systemPrompt": [text(999_999)]], side: true), add: true)
+    check(log.parts(file) == ContextParts(system: 1000, tools: 0, services: 1100, skills: 1000), "System, Dienste und Skills: \(log.parts(file)!)")
+    write(file, note("prompt_snapshot", ["systemPrompt": [text(3040)], "tools": [own, foreign]]), add: true)
+    let p = log.parts(file)!
+    check(p.tools == Int((Double(line(own).count - 1) / ContextLog.tools).rounded()) && p.services == 1100 + Int((Double(line(foreign).count - 1) / ContextLog.serviceTools).rounded()), "eigene Werkzeuge und die der Dienste getrennt: \(p)")
+    write(file, note("mcp_instructions_delta", ["addedNames": [], "addedBlocks": [], "removedNames": ["y"]]) + note("skill_listing", ["content": text(300), "isInitial": false]), add: true)
+    check(log.parts(file)!.services == p.services - 100 && log.parts(file)!.skills == 1100, "Dienst entfernt, Skill dazugekommen")
+    let half = note("skill_listing", ["content": text(6000), "isInitial": true])
+    write(file, String(half.prefix(500)), add: true); check(log.parts(file)!.skills == 1100, "halbe Zeile wartet")
+    write(file, String(half.dropFirst(500)), add: true); check(log.parts(file)!.skills == 2000, "halbe Zeile ergänzt")
+    write(file, line(["type": "system", "subtype": "compact_boundary"]) + note("mcp_instructions_delta", ["addedNames": ["z"], "addedBlocks": [text(592)], "removedNames": []]), add: true)
+    check(log.parts(file)!.services == p.services - 1100 + 200, "nach dem Zusammenfassen zählen nur die neuen Anleitungen")
+    write(file, line(["type": "user", "x": text(9 << 20)]) + note("skill_listing", ["content": text(30), "isInitial": true]), add: true)
+    check(log.parts(file)!.skills == 10 && ContextLog().parts(file) == log.parts(file), "hinter einer 9-MB-Zeile; in Stücken und am Stück dasselbe")
+    write(file, note("prompt_snapshot", ["systemPrompt": [text(304)]]))
+    check(log.parts(file) == ContextParts(system: 100), "neu begonnene Datei")
+
+    // Die lange Leiste ist immer genau voll
+    let fixed = ContextParts(system: 12_000, tools: 16_000, services: 38_000, skills: 9_000)
+    func sum(_ s: [Slice]) -> Double { s.map(\.part).reduce(0, +) }
+    let now250 = Slice.context(used: 250_000, size: 1_000_000, compact: 367_000, parts: fixed)
+    check(now250.map(\.value) == ["175k", "38k", "16k", "12k", "9k", "117k"] && now250.map(\.label) == ["Gespräch", "Dienste", "Werkzeuge", "System", "Skills", "frei"] && now250.last!.tint == nil, "Teile des Kontexts: \(now250.map(\.value))")
+    for (used, size, compact, parts) in [(250_000, 1_000_000, 367_000, fixed), (1_000, 200_000, nil, fixed), (400_000, 1_000_000, 367_000, fixed), (90_000, 200_000, 167_000, nil), (76_000, 200_000, nil, fixed)] as [(Int, Int, Int?, ContextParts?)] {
+        let s = Slice.context(used: used, size: size, compact: compact, parts: parts)
+        check(abs(sum(s) - 1) < 0.001 && s.allSatisfy { $0.part >= 0 }, "\(used): Leiste ist zu \(sum(s)) voll")
+    }
+    check(Slice.context(used: 400_000, size: 1_000_000, compact: 367_000, parts: fixed).last!.value == "0", "über der Marke ist nichts mehr frei")
+    check(Slice.context(used: 90_000, size: 200_000, compact: nil, parts: nil).map(\.label) == ["belegt", "frei"] && Slice.context(used: nil, size: 200_000, compact: nil, parts: fixed).isEmpty
+        && Slice.context(used: 90_000, size: nil, compact: nil, parts: fixed).map(\.value) == ["15k", "38k", "16k", "12k", "9k"], "unbekannte Teile")
+    check(Slice.context(used: 90_000, size: nil, compact: nil, parts: fixed).allSatisfy { $0.part == 0 && $0.tint != nil }, "unbekannte Größe: Werte ja, aber keine volle Leiste")
+
+    // Limit: wer hat es verbraucht?
+    let me = UUID().uuidString.lowercased(), other = UUID().uuidString.lowercased(), fork = UUID().uuidString.lowercased(), store = root + "2", start = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - 4 * 3600).rounded())
+    let stamp = ISO8601DateFormatter(); stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func answer(_ id: String, _ minute: Double, out: Int, model: String = "claude-opus-5-6", side: Bool = false) -> String {
+        line(["type": "assistant", "isSidechain": side, "timestamp": stamp.string(from: start.addingTimeInterval(minute * 60)), "message": ["id": id, "model": model, "usage": ["input_tokens": 0, "output_tokens": out]]])
+    }
+    let spending = SpendingLog(root: store), end = start.addingTimeInterval(5 * 3600)
+    func share(_ ids: Set<String>, _ to: Date) -> SpendingLog.Share { spending.share(ids, from: start, to: to) }
+    write("\(store)/p/\(me).jsonl", answer("alt", -10, out: 5000) + answer("m1", 10, out: 1) + answer("m1", 10, out: 100) + answer("m2", 20, out: 200) + answer("s", 21, out: 50, side: true))
+    write("\(store)/p/\(me)/subagents/workflows/wf_1/agent-a.jsonl", answer("a1", 30, out: 100, model: "claude-sonnet-5-6", side: true))
+    write("\(store)/q/\(other).jsonl", answer("o1", 40, out: 100)); write("\(store)/q/\(other)/subagents/agent-b.jsonl", answer("o2", 41, out: 100))
+    var s = share([me], end)
+    func costs(_ chat: Double, _ agents: Double, _ others: Double) -> SpendingLog.Share { SpendingLog.Share(chat: chat, agents: agents, others: others) }
+    check(s == costs(6000, 2000, 4000), "Chat, Agents und andere: \(s)")
+    check(share([other], end) == costs(2000, 2000, 8000) && share([me, other], end).others == 0, "aus Sicht des anderen Chats")
+    check(share([me], start.addingTimeInterval(15 * 60)) == costs(2000, 0, 0), "nur bis zum Stand der Prozentzahl")
+    write("\(store)/p/\(me).jsonl", answer("m3", 50, out: 100), add: true); Thread.sleep(forTimeInterval: 0.02)
+    write("\(store)/p/\(fork).jsonl", answer("m1", 10, out: 100) + answer("m2", 20, out: 200) + answer("f1", 60, out: 10))
+    s = share([me], end)
+    check(s == costs(8000, 2000, 4200), "Kopien eines abgezweigten Chats zählen nicht doppelt: \(s)")
+    try! fm.setAttributes([.modificationDate: start.addingTimeInterval(-60)], ofItemAtPath: "\(store)/q/\(other).jsonl")
+    check(share([me], end).others == 2200, "lange unberührte Protokolle bleiben zu")
+    check(SpendingLog(root: base + "/fehlt").share([me], from: start, to: end) == .init(), "ohne Protokolle nichts")
+    let use: [String: Any] = ["input_tokens": 10, "output_tokens": 2, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 300, "cache_creation": ["ephemeral_1h_input_tokens": 100, "ephemeral_5m_input_tokens": 200]]
+    check(abs(SpendingLog.cost(use, model: "claude-opus-5-6") - 2080) < 1e-9, "Gewicht einer Antwort")
+    for (m, want) in [("claude-opus-5-6", 20.0), ("claude-opus-5", 25), ("claude-opus-4-1-20250805", 75), ("claude-opus-4-20250514", 75), ("claude-sonnet-4-6", 15), ("claude-sonnet-5-6[1m]", 10), ("claude-haiku-4-5-20251001", 5), ("claude-haiku-5-5", 0.5), ("claude-fable-5-2", 40), ("claude-neu-9", 20), ("<synthetic>", 0)] {
+        check(SpendingLog.price(m).output == want, "Preis für \(m): \(SpendingLog.price(m).output)")
+    }
+    check((0...100).allSatisfy { t in [(1.0, 1, 1), (39, 24, 11), (0, 0, 5), (1e6, 1, 0)].allSatisfy { let x = SpendingLog.Share(chat: $0.0, agents: Double($0.1), others: Double($0.2)).split(t); return x.reduce(0, +) == t && x.allSatisfy { $0 >= 0 } } }, "Teile ergeben die ganze Zahl")
+    check(SpendingLog.Share().split(12) == [0, 0, 12], "auf diesem Mac nichts: anderswo verbraucht")
+    let at = end.addingTimeInterval(-3600), v = PlanLimit.Value(percent: 74, resets: end, at: at, week: 43, weekResets: end.addingTimeInterval(4 * 86400)), third = SpendingLog.Share(chat: 39, agents: 24, others: 11)
+    let g = Gauge.limitParts(v, third, now: at)
+    check(g.map(\.label) == ["5 Std.", "Chat", "Agents", "andere", "Woche"] && g.dropFirst().map(\.value) == ["39 %", "24 %", "11 %", "43 %"] && g[0] == Gauge.limit(v, now: at) && g[1].part == 0.39, "Teile des Limits: \(g.map(\.value))")
+    check(Gauge.limitParts(v, nil, now: at).map(\.value).dropFirst() == ["–", "–", "–", "43 %"] && Gauge.limitParts(nil, third, now: at).allSatisfy { $0.part == nil }, "noch unbekannt")
+    check(Gauge.limitParts(v, third, now: end.addingTimeInterval(1), every: 7200).dropFirst().prefix(3).allSatisfy { $0.part == 0 } && Gauge.limitParts(v, third, now: at.addingTimeInterval(3000))[1].old, "neues Fenster und alter Wert")
+
+    // Antippen: jede Anzeige führt zu ihrer Aufschlüsselung, der Pfeil zurück
+    var state = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date()); state.activity = .tool; state.workStart = state.since
+    func bar(_ page: BarView.Page, ultra: Bool = false) -> BarView {
+        let b = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)); b.outfit = Outfit(look: .klassik); b.frozen = 1.05; b.now = { Date(timeIntervalSince1970: 1034) }; b.ultracode = ultra
+        b.gauges = [.context(used: 250_000, size: 1_000_000, compact: 367_000), g[0]]; b.slices = now250; b.limitParts = g; b.show(.status(state, .aendert, project: "Wetterstation")); b.page = page
+        return b
+    }
+    func hit(_ b: BarView, _ x: CGFloat) -> Action? { b.zones.first { $0.rect.insetBy(dx: -3, dy: -10).contains(CGPoint(x: x, y: 15)) }?.action }
+    let b = bar(.pet), first = BarView.statusWidth - 6 - 134 - 14 - 112
+    check(hit(b, 30) == .pet && hit(b, 200) == .open && hit(b, first - 12) == .open && [first, first + 60, first + 112].allSatisfy { hit(b, $0) == .show(.context) } && [first + 126, first + 200, 612].allSatisfy { hit(b, $0) == .show(.limit) }, "Tier, Chat, Kontext und Limit getrennt")
+    var pages: [BarView.Page] = [], opened = 0
+    b.onPage = { pages.append(b.page) }; b.onOpen = { opened += 1 }
+    b.perform(.show(.context)); check([5, 20, 34].allSatisfy { hit(b, $0) == .show(.pet) } && [60, 300, 600].allSatisfy { hit(b, $0) == nil }, "in der Aufschlüsselung wirkt nur der Pfeil")
+    b.show(.status(state, .liest, project: "Wetterstation")); check(b.page == .context && b.visiblePage == .context && b.nextFrame == nil, "bleibt offen, wenn Claude weiterarbeitet, und steht still")
+    b.show(.status(state, .rockt, project: "Wetterstation")); check(b.visiblePage == .pet && hit(b, 30) == .pet, "die Gitarre hat Vorrang")
+    b.show(.demo(.liest)); check(b.visiblePage == .pet, "Vorführung zeigt das Tier")
+    b.show(.status(state, .liest, project: "Wetterstation")); b.perform(.show(.pet)); b.perform(.show(.limit)); b.perform(.show(.pet))
+    check(pages == [.context, .pet, .limit, .pet] && opened == 0 && hit(b, 200) == .open, "hin und zurück, ohne den Chat zu öffnen")
+
+    func photo(_ v: NSView, _ name: String) -> NSBitmapImageRep {
+        let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r)
+        try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")); return r
+    }
+    func clays(_ r: NSBitmapImageRep, _ x: Range<Int>, _ y: Range<Int>) -> Int {
+        let k = r.pixelsWide / Int(BarView.statusWidth)
+        return x.reduce(0) { n, x in n + y.filter { y in let c = r.colorAt(x: x * k, y: y * k)!.usingColorSpace(.sRGB)!; return c.alphaComponent > 0.9 && abs(c.redComponent - 0.85) < 0.06 && abs(c.greenComponent - 0.47) < 0.06 && abs(c.blueComponent - 0.34) < 0.06 }.count }
+    }
+    let withPet = photo(b, "teile-0-tier"), long = photo(bar(.context), "teile-1-kontext"), limits = photo(bar(.limit), "teile-2-limit")
+    _ = photo(bar(.limit, ultra: true), "teile-3-limit-ultracode")
+    check(clays(withPet, 0..<56, 0..<30) > 100 && clays(long, 0..<45, 0..<30) == 0 && clays(limits, 0..<45, 0..<30) == 0, "in der Aufschlüsselung ist das Tier weg")
+    let row = clays(long, 46..<610, 22..<23); check(abs(row - Int(564 * 175.0 / 367)) <= 4, "das Gespräch füllt \(row) von 564 Punkten")
+}
+
 func languages(to dir: String) {
     defer { Language.current = .de; Language.twelveHours = false }
     func width(_ s: String, _ f: NSFont) -> CGFloat { (s as NSString).size(withAttributes: [.font: f]).width }
@@ -1097,7 +1215,7 @@ func languages(to dir: String) {
     }
     let german = Set(everything(German()))
     // Diese Wörter heißen wirklich gleich.
-    let shared: Set = ["Pixel", "3D", "Neon", "Retro", "Ring", "offline", "iPhone", "ULTRA!", "In Claude", "5 MIN", "10 MIN", "15 MIN", "30 MIN", "2 MIN", "STYLE", "x", ""]
+    let shared: Set = ["Pixel", "3D", "Neon", "Retro", "Ring", "offline", "iPhone", "ULTRA!", "In Claude", "5 MIN", "10 MIN", "15 MIN", "30 MIN", "2 MIN", "STYLE", "System", "x", ""]
     for l in Language.allCases {
         Language.current = l
         let t = l.texts, all = everything(t)
@@ -1119,6 +1237,14 @@ func languages(to dir: String) {
             let rest = bar.titles!.rest
             check(rest.hasSuffix(" · 12 min") && width(rest, NSFont.systemFont(ofSize: 12)) <= text, "\(l) \(r): „\(rest)“ wird abgeschnitten")
             if rest == t.slow(r.words.long) + " · 12 min" { slowly += 1 }
+        }
+        // Aufschlüsselungen, auch mit den längsten Zahlen
+        for used in [250_000, 967_000, 99_000] {
+            let s = Slice.context(used: used, size: 1_000_000, compact: used == 967_000 ? nil : 367_000, parts: ContextParts(system: 21_000, tools: 26_000, services: 38_000, skills: 12_000))
+            check(s.count == 6 && BarView.entryGap(s) >= 10, "\(l): zwischen den Teilen des Kontexts sind nur \(BarView.entryGap(s)) Punkte Platz")
+        }
+        for g in Gauge.limitParts(PlanLimit.Value(percent: 100, resets: nil, at: Date(), week: 100), .init(chat: 1), now: Date()).dropFirst() {
+            for value in [g.value, t.percent(100)] { check(BarView.limitPartWidth - width(g.label, BarView.gaugeFonts.label) - width(value, BarView.gaugeFonts.value) >= 4, "\(l): „\(g.label) \(value)“ ist zu breit") }
         }
         check(slowly > 15, "\(l): „\(t.slow(""))“ passt nur \(slowly) Mal")
         check(width(t.agents(14) + " · 12 min", rest) <= text && width(t.quickNote + " · 12 min", rest) <= text, "\(l): Helfer")
@@ -1230,6 +1356,9 @@ func languages(to dir: String) {
         let b = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), tray = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
         for v in [b, tray] { v.outfit = Outfit(look: .klassik); v.frozen = 1.05 }
         b.now = { Date(timeIntervalSince1970: 1065) }; b.gauges = gauges; b.meadow = 0.6; b.show(.status(s, .liest, project: "Weather station")); tray.inside = .week; tray.week = Week(part: 0.42, gone: 0.3, until: 1)
+        b.slices = Slice.context(used: 112_000, size: 200_000, compact: 167_000, parts: ContextParts(system: 11_000, tools: 15_000, services: 21_000, skills: 6_000))
+        b.limitParts = Gauge.limitParts(PlanLimit.Value(percent: 24, resets: late, at: late.addingTimeInterval(-60), week: 42), .init(chat: 13, agents: 7, others: 4), now: late.addingTimeInterval(-30))
+        b.page = .context; save(b, "kontext"); b.page = .limit; save(b, "limit"); b.page = .pet
         save(b, "status"); save(tray, "woche"); tray.weekArt = .ring; save(tray, "ring"); tray.weekArt = .kaffee
         for (name, c) in [("erlauben", ask("Bash", ["command": "npm test"])), ("datei", ask("Edit", ["file_path": "/Users/x/a.swift"])), ("plan", ask("ExitPlanMode", [:])), ("mehrfach", ask("AskUserQuestion", ["questions": [q("Which features?", ["Dark mode", "Export"], multi: true)]]))] {
             let v = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30)); v.outfit = Outfit(look: .klassik); v.frozen = 1.05; v.show(c); save(v, name)
@@ -1262,6 +1391,7 @@ private extension Texts { func clock5(_ hour: Int) -> String { clock(hour, 5) } 
         connection(hook: CommandLine.arguments[1], strangerHook: CommandLine.arguments[3])
         images(to: CommandLine.arguments[2])
         smallWindow(to: CommandLine.arguments[2])
+        breakdown(to: CommandLine.arguments[2])
         languages(to: CommandLine.arguments[2])
         print(failures == 0 ? "Alle \(count) Prüfungen bestanden" : "\(failures) von \(count) Prüfungen fehlgeschlagen")
         exit(failures == 0 ? 0 : 1)

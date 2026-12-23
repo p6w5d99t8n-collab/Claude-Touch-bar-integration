@@ -18,6 +18,10 @@ The pet changes with whatever Claude is doing. It hides behind a newspaper while
 
 Next to the pet is the name of the project or chat, then the current step and how long Claude has been at it. On the right are two gauges. The first one shows how full the context is, with a white mark at the point where Claude Code compacts the chat automatically. The second is your 5-hour limit and the time it resets.
 
+Tap a gauge to see what is behind it. For the context that is one long bar with the messages, connected services, tools, system prompt and skills, and the space left until the chat gets compacted. For the limit it is how much went to this chat, its agents and everything else. The arrow takes you back to the pet.
+
+![What you see after tapping the context and the limit](docs/images/breakdown.png)
+
 The pet stands in a meadow, and the grass grows with the context. A new chat is bare ground. Flowers and butterflies turn up along the way, and by the time the chat gets compacted the meadow is in full bloom. Then it starts again from nothing. If that's too much for you, the background can also be plain black.
 
 ![The meadow at four different context sizes](docs/images/meadow.png)
@@ -42,7 +46,7 @@ If it needs permission to run a command, open a web page, search the web or read
 
 The dialog in Claude still works as usual, so you can answer there instead.
 
-Tapping the pet tickles it. Tapping the text or the gauges opens the chat.
+Tapping the pet tickles it. Tapping the text opens the chat.
 
 ## Install
 
@@ -77,7 +81,11 @@ Claude Code has hooks, which means it can run a program whenever something happe
 
 That part is guesswork. I had 300 real steps rated automatically and compared the ratings with what the app picked. 282 were right, but I had used half of those steps to fix mistakes. On the other half it was 134 out of 150. One thing it still gets wrong is ffmpeg, which often shows up as painting. The details are in [docs/accuracy.md](docs/accuracy.md).
 
-The size of the context is read from the end of the chat's transcript. The app only takes the token counts from there and ignores the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, every 2 to 15 minutes depending on how fast you are using them up. You can change that or switch it off. It also reads the last values the desktop app has saved. The app has no network code of its own and doesn't use or store your login.
+The size of the context is read from the end of the chat's transcript. The app only takes the token counts from there and ignores the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, every 2 to 15 minutes depending on how fast you are using them up. You can change that or switch it off. It also reads the last values the desktop app has saved.
+
+The parts of the context are worked out from the length of what Claude Code notes in the transcript at the start of a chat. I compared one long chat with what the desktop app shows, and each part was within one percent. The parts of the limit are only an estimate. Anthropic publishes the total and nothing else, so the app weighs every answer in the transcripts by the list price of its model and splits the total accordingly. Whatever you use on your phone or on another computer is not in there.
+
+The app has no network code of its own and doesn't use or store your login.
 
 Only Claude Code reports what it's doing, so this works for the Code tab and not for normal chats. Sessions in a terminal go through the same hooks, but the bar is only visible while the desktop app is open, and I haven't really used it any other way.
 

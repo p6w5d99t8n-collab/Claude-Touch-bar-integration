@@ -78,6 +78,19 @@ protocol Texts {
     var leftPixels: String { get }
     var untilPixels: String { get }
 
+    // MARK: Aufschlüsselungen. In der Leiste ist wenig Platz: höchstens 12 Buchstaben.
+    var conversation: String { get }
+    var services: String { get }
+    var tools: String { get }
+    var system: String { get }
+    var skills: String { get }
+    /// Belegt, solange die Teile noch nicht bekannt sind.
+    var occupied: String { get }
+    var free: String { get }
+    var chat: String { get }
+    var agentsLabel: String { get }
+    var others: String { get }
+
     // MARK: Namen
     func name(_ l: Look) -> String
     func name(_ w: World) -> String
@@ -147,6 +160,9 @@ extension Texts {
     var outOf: String { " / " }
     var decimal: String { "," }
     var demoAgents: String { "AGENTS" }
+    var skills: String { "Skills" }
+    var chat: String { "Chat" }
+    var agentsLabel: String { "Agents" }
     func percent(_ n: Int) -> String { "\(n) %" }
     func clock(_ hour: Int, _ minute: Int) -> String { String(format: "%d:%02d", hour, minute) }
     func clock(_ d: Date, _ calendar: Calendar = .current) -> String {

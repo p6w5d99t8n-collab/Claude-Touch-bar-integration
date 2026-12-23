@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private let reading = DispatchQueue(label: "touchpet.kontext", qos: .utility)
     private var readAt: [String: Date] = [:], countedAt: [String: Date] = [:], compactAt: [String: Date] = [:]
     private let flows = WorkflowLog()            // nur auf `reading`
+    private let contextLog = ContextLog(), spendingLog = SpendingLog()      // ebenso
+    private var contextParts: [String: ContextParts] = [:]
+    private var share: (id: String, at: Date, value: SpendingLog.Share)?
+    private var partsAt = Date.distantPast, partsFor: String?, sharing = false
     private var growth: Date?                    // Vorführung: Die Wiese wächst von kahl bis voll
     private var storm: Date?                     // Vorführung: Ultracode-Welt mit immer mehr Agents
     private var demo: Int?              // läuft gerade die Vorführung?
@@ -109,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         pending?.invalidate()
         if open != .none { PrivateTouchBar.minimize(bar(open)) }
         open = .none
+        statusView.page = .pet
         PrivateTouchBar.setPresence(trayID, false)
         PrivateTouchBar.removeTrayItem(trayItem)
         menuItem.isVisible = false
@@ -221,6 +226,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// So oft wird gerade nach dem Limit gefragt.
     private var limitEvery: Double { Settings.limitPace.seconds(rate: limit.rate, working: Date().timeIntervalSince(lastEvent) < 600) }
 
+    /// Liest die Zahlen für die Aufschlüsselung, die gerade zu sehen ist. Der Kontext beim Antippen sofort, danach höchstens alle 4 Sekunden.
+    /// Das Limit wird nur neu verteilt, wenn es eine neue Prozentzahl gibt, dann aber gleich.
+    private func refreshParts(now: Bool = false) {
+        guard statusView.page != .pet, let s = shown else { return }
+        let wantsContext = statusView.page == .context && (now || Date().timeIntervalSince(partsAt) > 4)
+        let limits = statusView.page == .limit && !sharing && (share?.id != s.id || share?.at != limit.value?.at) ? limit.value : nil
+        guard wantsContext || limits != nil else { return }
+        if wantsContext { partsAt = Date() } else { sharing = true }
+        let id = s.id, known = s.transcript, chats = Set((desk.sessions[id]?.ids ?? []) + [id])
+        // Du hast gerade getippt und wartest darauf: mit Vorrang.
+        reading.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+            guard let self else { return }
+            var parts: ContextParts?, share: SpendingLog.Share?
+            if wantsContext { parts = (known.isEmpty ? Transcript.find(id) : Transcript.checked(known)).flatMap(self.contextLog.parts) }
+            // Gezählt wird bis zu dem Zeitpunkt, für den die Prozentzahl gilt.
+            if let v = limits { share = self.spendingLog.share(chats, from: (v.resets ?? v.at).addingTimeInterval(-5 * 3600), to: v.at) }
+            DispatchQueue.main.async {
+                if let parts { self.contextParts[id] = parts }
+                if let share, let v = limits { self.share = (id, v.at, share); self.sharing = false }
+                self.showParts()
+                // Inzwischen kann ein anderer Chat vorn sein oder eine neue Prozentzahl da.
+                if limits != nil { self.refreshParts() }
+            }
+        }
+    }
+
+    private func showParts() {
+        guard statusView.page != .pet else { return }
+        statusView.slices = Slice.context(used: shown?.contextUsed, size: shown?.contextSize, compact: shown?.compactAt, parts: shown.flatMap { contextParts[$0.id] })
+        statusView.limitParts = Gauge.limitParts(limit.value, share?.id == shown?.id ? share?.value : nil, now: Date(), every: limitEvery)
+    }
+
     private func flash(_ sid: String, seconds: Double) {
         guard Settings.flashes, !Settings.expanded, demo == nil, store.focus(viewed: viewed, focused: focusDate)?.id == sid else { return }
         openUntil = Date().addingTimeInterval(seconds)
@@ -332,6 +369,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         tray.inside = open == .none || kind == .rockt ? .animal : team ? .race : .week
         tray.week = Week(limit.value, now: Date())
         statusView.gauges = gauges(s)
+        refreshParts(now: s?.id != partsFor)
+        partsFor = s?.id
+        showParts()
         statusView.show(.status(s ?? quiet, kind, project: s.map(desk.project) ?? "Claude"))
         showPage()
     }
@@ -386,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         page.translate()
         // Während einer Vorführung und bei geschlossener Claude-App füllt sonst niemand die Anzeigen neu.
         if !statusView.gauges.isEmpty { statusView.gauges = gauges(shown) }
+        showParts()
         setIcon()
         showPage()
     }
@@ -446,6 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         misses = 0
         askView.opened()
         statusView.opened()
+        if which == .none { statusView.page = .pet }
         // Das kleine Tier bleibt immer angemeldet: macOS hängt die große Leiste daran auf und zeigt sie sonst nicht.
         if which != .none {
             PrivateTouchBar.setPresence(trayID, true)
@@ -463,6 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let before = open
         hidden = []
         if store.asks.isEmpty { tickled = Date() }
+        statusView.page = .pet
         Settings.expanded = true
         update()
         // Auch wenn die Leiste eigentlich schon offen ist: Wer hier tippt, sieht sie wohl nicht.
@@ -506,6 +549,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             guard let self else { return }
             if self.store.asks.isEmpty { self.tickled = Date() } else { self.hidden = [] }
             self.update()
+        }
+        statusView.onPage = { [weak self] in
+            guard let self else { return }
+            if self.statusView.page == .limit { self.refreshLimit(olderThan: LimitPace.shortest) }
+            self.showParts()
+            self.refreshParts(now: true)
         }
         chooserView.onClose = { [weak self] in self?.choosing = false; self?.update() }
         chooserView.onPick = { [weak self] l in Settings.look = l; self?.applyLook() }

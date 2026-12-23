@@ -20,6 +20,7 @@ If you want to change something bigger, open an issue first so we can talk about
 | `Sources/Meadow.swift`, `Ultracode.swift` | the two backgrounds |
 | `Sources/TrayArt.swift` | the racing agents and the pictures for the weekly limit |
 | `Sources/Usage.swift` | context and limits |
+| `Sources/Breakdown.swift` | what the context and the 5-hour limit are made of |
 | `Sources/DeskStore.swift` | reads chat titles from the desktop app |
 | `Sources/WorkflowLog.swift` | counts running agents |
 | `Sources/SettingsWindow.swift` | the settings window |

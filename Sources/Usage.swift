@@ -10,6 +10,7 @@ struct Gauge: Equatable {
     var part: Double?       // 0…1, nil = unbekannt
     var old = false         // Wert ist nicht mehr frisch
     var mark: Double?       // 0…1: hier fasst Claude Code den Chat von selbst zusammen
+    var tint: Tint?         // eigene Farbe; nil = je nach Füllstand
 
     static func context(used: Int?, size: Int?, compact: Int? = nil) -> Gauge {
         let say = Language.text

@@ -128,6 +128,9 @@ struct Spanish: Texts {
     let days = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], shortDays = ["DO", "LU", "MA", "MI", "JU", "VI", "SA"]
     let weekPixels = "SEM.", leftPixels = "QUEDA", untilPixels = "FIN"
 
+    let conversation = "Mensajes", services = "Servicios", tools = "Herramientas", system = "Sistema"
+    let occupied = "ocupado", free = "libre", others = "Otros", agentsLabel = "Agentes"
+
     func name(_ l: Look) -> String {
         switch l {
         case .klassik: return "Clásico"

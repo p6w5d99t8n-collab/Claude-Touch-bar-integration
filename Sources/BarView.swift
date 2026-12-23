@@ -173,7 +173,7 @@ final class TrayView: AnimatedView {
     }
 }
 
-enum Action: Equatable { case close, open, pet, pick(Int), submit, deny, allow }
+enum Action: Equatable { case close, open, pet, show(BarView.Page), pick(Int), submit, deny, allow }
 
 struct Zone {
     enum Style { case plain, option, selected, deny, allow, close, none }
@@ -183,7 +183,7 @@ struct Zone {
     var style: Style = .plain
 }
 
-/// Die aufgeklappte Leiste: Projektstatus, eine Frage mit Tasten oder Erlauben/Ablehnen.
+/// Die aufgeklappte Leiste: Projektstatus, die Aufschlüsselung einer Anzeige, eine Frage mit Tasten oder Erlauben/Ablehnen.
 final class BarView: AnimatedView {
     enum Content {
         case none
@@ -192,7 +192,26 @@ final class BarView: AnimatedView {
         case ask(Ask, project: String)
     }
 
+    /// Was die Statusleiste zeigt: das Tier oder, woraus sich Kontext oder Limit zusammensetzen.
+    enum Page { case pet, context, limit }
+
     private(set) var content: Content = .none
+    var page = Page.pet {
+        didSet {
+            guard page != oldValue else { return }
+            // Die Aufschlüsselung kommt von rechts herein und geht dorthin zurück.
+            slide = window == nil || frozen != nil ? nil : (oldValue, CACurrentMediaTime())
+            arm(0.3)
+            rebuild()
+            schedule()
+        }
+    }
+    /// Die Gitarren-Nummer hat Vorrang, danach ist die Aufschlüsselung wieder da.
+    var visiblePage: Page { if case .status = content, reaction != .rockt { return page }; return .pet }
+    private var slide: (from: Page, start: Double)?
+    private static let slideTime = 0.28
+    var slices: [Slice] = [] { didSet { if slices != oldValue { needsDisplay = true } } }
+    var limitParts: [Gauge] = [] { didSet { if limitParts != oldValue { needsDisplay = true } } }
     var gauges: [Gauge] = [] { didSet { if gauges != oldValue { rebuild() } } }
     static let statusWidth: CGFloat = 616
     private(set) var zones: [Zone] = []
@@ -203,6 +222,8 @@ final class BarView: AnimatedView {
     var onOpen: (() -> Void)?
     /// Das Tier wurde angetippt.
     var onPet: (() -> Void)?
+    /// Eine Anzeige oder der Pfeil zurück wurde angetippt.
+    var onPage: (() -> Void)?
     var onClose: (() -> Void)?
     var onAnswer: ((Ask, [[Int]]) -> Void)?
     var onAllow: ((Ask) -> Void)?
@@ -220,7 +241,9 @@ final class BarView: AnimatedView {
 
     override init(frame: NSRect) { super.init(frame: frame); allowedTouchTypes = .direct }
     required init?(coder: NSCoder) { fatalError() }
-    override var extraFrame: Double? { holdStart != nil ? 1 / 30 : nil }
+    override var extraFrame: Double? { holdStart != nil || slide != nil ? 1 / 30 : nil }
+    /// Neben den Aufschlüsselungen bewegt sich nichts.
+    override var nextFrame: Double? { visiblePage == .pet ? super.nextFrame : extraFrame }
 
     var ask: Ask? { if case .ask(let a, _) = content { return a }; return nil }
 
@@ -279,30 +302,121 @@ final class BarView: AnimatedView {
     }
 
     private func drawGauges() {
-        let edge = onGrass
         var x = gaugeX
         for (g, w) in zip(gauges, Self.gaugeWidths) {
-            // Alles deckend gemalt: So bleiben Schrift und Balken gleich, egal wie hell die Welt dahinter ist.
-            let strong = NSColor(white: g.old ? (edge ? 0.62 : 0.45) : 0.95, alpha: 1)
-            text(g.label, NSRect(x: x, y: 2, width: w, height: 14), Self.gaugeFonts.label, NSColor(white: edge ? 0.95 : hasWorld ? 0.8 : 0.6, alpha: 1), edge: edge)
-            text(g.value, NSRect(x: x, y: 2, width: w, height: 14), Self.gaugeFonts.value, strong, align: .right, edge: edge)
-            let track = NSRect(x: x, y: 19, width: w, height: 7)
-            NSColor(white: 0.24, alpha: 1).setFill()
-            NSBezierPath(roundedRect: track, xRadius: 3.5, yRadius: 3.5).fill()
-            if let p = g.part, p > 0 {
-                let color: NSColor = p >= 0.9 ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) : p >= 0.75 ? .systemYellow : ultracode ? Rock.purple : clay
-                (color.blended(withFraction: g.old ? 0.55 : 0, of: .black) ?? color).setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: 19, width: max(7, w * CGFloat(p)), height: 7), xRadius: 3.5, yRadius: 3.5).fill()
-            }
-            // Abgerundeter Strich, etwas höher als der Balken; der dunkle Rand hebt ihn auch vom gefüllten Teil ab.
-            if let m = g.mark {
-                let line = NSRect(x: (x + w * CGFloat(m) - 1.5).rounded(), y: 17.5, width: 3, height: 10)
-                NSColor(srgbRed: 0.07, green: 0.03, blue: 0.13, alpha: 1).setFill()
-                NSBezierPath(roundedRect: line.insetBy(dx: -1.5, dy: -1), xRadius: 3, yRadius: 3).fill()
-                NSColor(white: 0.95, alpha: 1).setFill()
-                NSBezierPath(roundedRect: line, xRadius: 1.5, yRadius: 1.5).fill()
-            }
+            draw(g, x: x, width: w, edge: onGrass, world: hasWorld)
             x += w + Self.gaugeGap
+        }
+    }
+
+    private func paint(_ t: Tint) -> NSColor {
+        switch t {
+        case .clay: return clay
+        case .sky: return NSColor(srgbRed: 0.36, green: 0.61, blue: 0.9, alpha: 1)
+        case .gold: return NSColor(srgbRed: 0.89, green: 0.7, blue: 0.25, alpha: 1)
+        case .violet: return NSColor(srgbRed: 0.61, green: 0.48, blue: 0.88, alpha: 1)
+        case .teal: return NSColor(srgbRed: 0.31, green: 0.7, blue: 0.65, alpha: 1)
+        }
+    }
+
+    private func draw(_ g: Gauge, x: CGFloat, width w: CGFloat, edge: Bool = false, world: Bool = false) {
+        // Alles deckend gemalt: So bleiben Schrift und Balken gleich, egal wie hell die Welt dahinter ist.
+        let strong = NSColor(white: g.old ? (edge ? 0.62 : 0.45) : 0.95, alpha: 1)
+        text(g.label, NSRect(x: x, y: 2, width: w, height: 14), Self.gaugeFonts.label, NSColor(white: edge ? 0.95 : world ? 0.8 : 0.6, alpha: 1), edge: edge)
+        text(g.value, NSRect(x: x, y: 2, width: w, height: 14), Self.gaugeFonts.value, strong, align: .right, edge: edge)
+        let track = NSRect(x: x, y: 19, width: w, height: 7)
+        NSColor(white: 0.24, alpha: 1).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 3.5, yRadius: 3.5).fill()
+        if let p = g.part, p > 0 {
+            let color: NSColor = g.tint.map(paint) ?? (p >= 0.9 ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) : p >= 0.75 ? .systemYellow : ultracode ? Rock.purple : clay)
+            (color.blended(withFraction: g.old ? 0.55 : 0, of: .black) ?? color).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: 19, width: max(7, w * CGFloat(p)), height: 7), xRadius: 3.5, yRadius: 3.5).fill()
+        }
+        // Abgerundeter Strich, etwas höher als der Balken; der dunkle Rand hebt ihn auch vom gefüllten Teil ab.
+        if let m = g.mark {
+            let line = NSRect(x: (x + w * CGFloat(m) - 1.5).rounded(), y: 17.5, width: 3, height: 10)
+            NSColor(srgbRed: 0.07, green: 0.03, blue: 0.13, alpha: 1).setFill()
+            NSBezierPath(roundedRect: line.insetBy(dx: -1.5, dy: -1), xRadius: 3, yRadius: 3).fill()
+            NSColor(white: 0.95, alpha: 1).setFill()
+            NSBezierPath(roundedRect: line, xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    }
+
+    // MARK: Aufschlüsselungen
+
+    static let backRect = CGRect(x: 1, y: 2, width: 32, height: 26)
+    private static let partsX: CGFloat = 46
+    /// Weißer Pfeil nach links. Ein ✕ gibt es schon: Das von macOS schließt die ganze Leiste.
+    private static let arrow: NSImage? = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold)).map { icon in
+            NSImage(size: icon.size, flipped: false) { r in icon.draw(in: r); NSColor.white.set(); r.fill(using: .sourceAtop); return true }
+        }
+
+    private func drawBack() {
+        NSColor(white: touched?.zone.action == .show(.pet) ? 0.42 : 0.2, alpha: 1).setFill()
+        NSBezierPath(roundedRect: Self.backRect, xRadius: 6, yRadius: 6).fill()
+        guard let a = Self.arrow else { return }
+        a.draw(in: NSRect(x: Self.backRect.midX - a.size.width / 2, y: Self.backRect.midY - a.size.height / 2, width: a.size.width, height: a.size.height),
+               from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private static func width(_ s: String, _ f: NSFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) }
+    /// So breit ist ein Eintrag über der langen Leiste: Farbpunkt, Name und Wert.
+    static func entryWidth(_ s: Slice) -> CGFloat { 10 + width(s.label, gaugeFonts.label) + 4 + width(s.value, gaugeFonts.value) }
+    static func entryGap(_ s: [Slice]) -> CGFloat { s.count < 2 ? 0 : (statusWidth - 6 - partsX - s.map(entryWidth).reduce(0, +)) / CGFloat(s.count - 1) }
+
+    /// Eine lange Leiste, darüber steht, was jede Farbe bedeutet.
+    private func drawContext() {
+        let track = NSRect(x: Self.partsX, y: 19, width: bounds.width - 6 - Self.partsX, height: 7), pill = NSBezierPath(roundedRect: track, xRadius: 3.5, yRadius: 3.5)
+        NSColor(white: 0.24, alpha: 1).setFill()
+        pill.fill()
+        guard !slices.isEmpty else {
+            text(Language.text.context + "  –", NSRect(x: Self.partsX, y: 2, width: track.width, height: 14), Self.gaugeFonts.label, NSColor(white: 0.66, alpha: 1))
+            return
+        }
+        let gap = Self.entryGap(slices)
+        var x = Self.partsX
+        for s in slices {
+            let dot = NSRect(x: x, y: 6, width: 6, height: 6), name = Self.width(s.label, Self.gaugeFonts.label)
+            if let t = s.tint {
+                paint(t).setFill()
+                NSBezierPath(roundedRect: dot, xRadius: 1.5, yRadius: 1.5).fill()
+            } else {
+                NSColor(white: 0.5, alpha: 1).setStroke()
+                NSBezierPath(roundedRect: dot.insetBy(dx: 0.5, dy: 0.5), xRadius: 1.5, yRadius: 1.5).stroke()
+            }
+            text(s.label, NSRect(x: x + 10, y: 2, width: name + 1, height: 14), Self.gaugeFonts.label, NSColor(white: 0.66, alpha: 1))
+            text(s.value, NSRect(x: x + 14 + name, y: 2, width: Self.width(s.value, Self.gaugeFonts.value) + 1, height: 14), Self.gaugeFonts.value, NSColor(white: 0.95, alpha: 1))
+            x += Self.entryWidth(s) + gap
+        }
+        NSGraphicsContext.saveGraphicsState()
+        pill.addClip()
+        var from = track.minX
+        for s in slices where s.part > 0 {
+            guard let t = s.tint else { continue }
+            let w = track.width * CGFloat(s.part)
+            paint(t).setFill()
+            NSRect(x: from, y: track.minY, width: max(1, w - 1), height: track.height).fill()     // 1 Punkt Lücke trennt die Farben
+            from += w
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Links das Limit wie immer, rechts vom Strich seine Teile und die Woche.
+    static let limitPartWidth: CGFloat = {
+        let from = partsX + gaugeWidths[1] + 27
+        return ((statusWidth - 6 - from - 3 * 12) / 4).rounded(.down)
+    }()
+    private func drawLimit() {
+        guard let total = limitParts.first else { return }
+        draw(total, x: Self.partsX, width: Self.gaugeWidths[1])
+        var x = Self.partsX + Self.gaugeWidths[1] + 13
+        NSColor(white: 0.3, alpha: 1).setFill()
+        NSRect(x: x, y: 5, width: 1, height: 20).fill()
+        x += 14
+        for g in limitParts.dropFirst() {
+            draw(g, x: x, width: Self.limitPartWidth)
+            x += Self.limitPartWidth + 12
         }
     }
 
@@ -323,8 +437,14 @@ final class BarView: AnimatedView {
         case .demo: textWidth = gaugeX - textX - 14
         case .status:
             textWidth = gaugeX - textX - 14
+            guard visiblePage == .pet else { return [Zone(rect: CGRect(x: 0, y: 0, width: Self.partsX - 6, height: h), action: .show(.pet), style: .none)] }
             out.append(Zone(rect: CGRect(x: 0, y: 0, width: textX - 4, height: h), action: .pet, style: .none))
-            out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: w - textX + 4, height: h), action: .open, style: .none))
+            // Jede Anzeige führt zu ihrer Aufschlüsselung, der Text dazwischen zum Chat.
+            let half = Self.gaugeGap / 2
+            let from = gauges.isEmpty ? w : gaugeX - half
+            out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: from - textX + 4, height: h), action: .open, style: .none))
+            if !gauges.isEmpty { out.append(Zone(rect: CGRect(x: from, y: 0, width: Self.gaugeWidths[0] + 2 * half, height: h), action: .show(.context), style: .none)) }
+            if gauges.count > 1 { let x = from + Self.gaugeWidths[0] + 2 * half; out.append(Zone(rect: CGRect(x: x, y: 0, width: w - x, height: h), action: .show(.limit), style: .none)) }
         case .ask(let a, _):
             switch a.kind {
             case .openOnly:
@@ -388,6 +508,26 @@ final class BarView: AnimatedView {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         if case .none = content { return }
         blowOn()
+        let page = visiblePage
+        guard let s = slide else { draw(page, c); return }
+        let p = min(1, (CACurrentMediaTime() - s.start) / Self.slideTime), part = CGFloat(p * p * (3 - 2 * p)), w = bounds.width
+        if p >= 1 { slide = nil }
+        let left: CGFloat = page == .pet ? 1 : -1      // zurück geht es andersherum
+        for (which, x) in [(s.from, left * part * w), (page, -left * (1 - part) * w)] where abs(x) < w {
+            c.saveGState()
+            c.translateBy(x: x, y: 0)
+            c.clip(to: bounds)
+            draw(which, c)
+            c.restoreGState()
+        }
+    }
+
+    private func draw(_ page: Page, _ c: CGContext) {
+        if page != .pet {
+            drawBack()
+            if page == .context { drawContext() } else { drawLimit() }
+            return
+        }
         let lawn = ultracode || meadow == nil ? nil : self.lawn
         if ultracode { UltraWorld.draw(c, bounds, weather, look: outfit.look, home: animalX + 27, texts: written + gaugeRange, alpha: worldAlpha, fade: 26) }
         let home = CGRect(x: animalX, y: 0, width: 54, height: bounds.height)
@@ -555,6 +695,7 @@ final class BarView: AnimatedView {
         case .close: onClose?()
         case .open: onOpen?()
         case .pet: onPet?()
+        case .show(let p): page = p; onPage?()
         case .deny: if let ask { onDeny?(ask) }
         case .allow: break
         case .pick(let i):

@@ -134,6 +134,9 @@ struct English: Texts {
     let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], shortDays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
     let weekPixels = "WEEK", leftPixels = "LEFT", untilPixels = "TIL"
 
+    let conversation = "Messages", services = "Services", tools = "Tools", system = "System"
+    let occupied = "used", free = "free", others = "Others"
+
     func name(_ l: Look) -> String {
         switch l {
         case .klassik: return "Classic"
