@@ -1019,26 +1019,29 @@ func images(to dir: String) {
         let w = SettingsWindow.make(m, height: 1118)
         w.setFrameOrigin(NSPoint(x: -5000, y: -5000))
         w.orderBack(nil)
+        w.setContentSize(NSSize(width: SettingsPage.width, height: 1118))      // auf kleinen Bildschirmen kürzt macOS das Fenster beim Anzeigen
         RunLoop.main.run(until: Date() + 1)
+        check(w.contentView!.bounds.height == 1118, "Fenster in voller Höhe")
         let v = w.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
         v.cacheDisplay(in: v.bounds, to: rep)
         try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
         // Ein Klick auf eine Kachel oder einen Schalter wird gespeichert und genau einmal gemeldet; das Abgleichen meldet nichts.
-        func click(_ x: CGFloat, _ top: CGFloat) {
+        func click(_ spot: String) {
+            guard let r = Spots.all[spot], v.bounds.contains(r) else { return check(false, "\(spot) ist nicht zu sehen") }
             for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                w.sendEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: v.bounds.height - top), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                w.sendEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: r.midX, y: v.bounds.height - r.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
                 RunLoop.main.run(until: Date() + 0.05)
             }
         }
         var told = 0
         m.onChange = { told += 1 }
-        click(299, 659)
+        click("pace.zehn")
         check(m.pace == .zehn && Settings.limitPace == .zehn && told == 1, "Abstand anklicken")
-        click(178, 866); click(576, 244)
+        click("week.ring"); click("look.neon")
         check(Settings.weekArt == .ring && Settings.look == .neon && told == 3, "Kacheln anklicken")
-        click(718, 978)
+        click("expanded")
         check(!Settings.expanded && told == 4, "Schalter anklicken")
-        click(200, 419)
+        click("world.schwarz")
         check(m.world == .schwarz && Settings.world == .schwarz && told == 5, "Welt anklicken")
         Settings.look = .klassik; Settings.limitPace = .aus; Settings.expanded = true; Settings.world = .wiese
         m.sync()

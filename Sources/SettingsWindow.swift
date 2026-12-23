@@ -139,7 +139,19 @@ struct PixelRect: InsettableShape {
         return p
     }
 }
+#if TIERCHEN_TEST
+/// Wo jedes Bedienelement auf der Seite liegt, damit die Tests es treffen.
+enum Spots { static var all: [String: CGRect] = [:] }
+#endif
 private extension View {
+    /// Merkt sich in den Tests die Stelle des Bedienelements, in der App ohne Wirkung.
+    func spot(_ name: String) -> some View {
+        #if TIERCHEN_TEST
+        return background(GeometryReader { g -> Color in Spots.all[name] = g.frame(in: .global); return Color.clear })
+        #else
+        return self
+        #endif
+    }
     func box(_ fill: Color, edge: Color, line: CGFloat = 2, step: CGFloat = 3) -> some View {
         background { ZStack { PixelRect(step: step).fill(edge); PixelRect(step: step).inset(by: line).fill(fill) } }
     }
@@ -221,7 +233,7 @@ private struct Blocks: View {
 }
 
 private struct Tile<V: View>: View {
-    var name: String, chosen: Bool, main: Color, size: CGSize
+    var id: String, name: String, chosen: Bool, main: Color, size: CGSize
     var pick: () -> Void, hover: (Bool) -> Void
     @ViewBuilder var picture: V
     @State private var over = false
@@ -232,7 +244,7 @@ private struct Tile<V: View>: View {
                 Text(name).font(.system(size: 11, weight: chosen ? .bold : .regular)).foregroundStyle(chosen ? main : Paint.soft).lineLimit(1)
             }.contentShape(Rectangle())
         }
-        .buttonStyle(.plain).onHover { over = $0; hover($0) }
+        .buttonStyle(.plain).onHover { over = $0; hover($0) }.spot(id)
         .accessibilityLabel(Text(name)).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
@@ -286,7 +298,7 @@ struct SettingsPage: View {
                 HStack(spacing: 0) {
                     ForEach(Look.allCases, id: \.self) { l in
                         if l != Look.allCases.first { Spacer(minLength: 0) }
-                        Tile(name: l.name, chosen: l == m.look, main: main, size: CGSize(width: 112, height: 50), pick: { m.look = l }, hover: { m.hoverLook = $0 ? l : m.hoverLook == l ? nil : m.hoverLook }) {
+                        Tile(id: "look.\(l)", name: l.name, chosen: l == m.look, main: main, size: CGSize(width: 112, height: 50), pick: { m.look = l }, hover: { m.hoverLook = $0 ? l : m.hoverLook == l ? nil : m.hoverLook }) {
                             Canvas { g, s in g.withCGContext { Mascot.draw($0, bounds: CGRect(origin: .zero, size: s), .bereit, t: 0, outfit: Outfit(look: l, ultra: m.ultra)) } }.padding(6)
                         }
                     }
@@ -298,7 +310,7 @@ struct SettingsPage: View {
             } content: {
                 HStack(spacing: 12) {
                     ForEach(World.allCases, id: \.self) { k in
-                        Tile(name: k.name, chosen: k == m.world, main: main, size: CGSize(width: (Self.inner - 12) / 2, height: 46), pick: { m.world = k }, hover: { m.hoverWorld = $0 ? k : m.hoverWorld == k ? nil : m.hoverWorld }) {
+                        Tile(id: "world.\(k)", name: k.name, chosen: k == m.world, main: main, size: CGSize(width: (Self.inner - 12) / 2, height: 46), pick: { m.world = k }, hover: { m.hoverWorld = $0 ? k : m.hoverWorld == k ? nil : m.hoverWorld }) {
                             Canvas { g, s in g.withCGContext { c in
                                 let b = CGRect(origin: .zero, size: s), lawn = Lawn(part: 0.75, clock: 3), home = CGRect(x: 24, y: 0, width: s.height * 1.8, height: s.height)
                                 if k == .wiese { Meadow.draw(c, b, lawn, look: m.look) }
@@ -325,7 +337,7 @@ struct SettingsPage: View {
                         }
                         HStack(spacing: 6) {
                             ForEach(LimitPace.allCases, id: \.self) { p in
-                                Button(p.name) { m.pace = p }.buttonStyle(PixelButton(main: main, chosen: p == m.pace)).accessibilityAddTraits(p == m.pace ? .isSelected : [])
+                                Button(p.name) { m.pace = p }.buttonStyle(PixelButton(main: main, chosen: p == m.pace)).accessibilityAddTraits(p == m.pace ? .isSelected : []).spot("pace.\(p)")
                             }
                         }
                         Text(m.pace.info).font(.system(size: 12)).foregroundStyle(Paint.soft).lineLimit(2, reservesSpace: true)
@@ -338,7 +350,7 @@ struct SettingsPage: View {
                 HStack(spacing: 0) {
                     ForEach(WeekArt.allCases, id: \.self) { a in
                         if a != WeekArt.allCases.first { Spacer(minLength: 0) }
-                        Tile(name: a.short, chosen: a == m.weekArt, main: main, size: CGSize(width: 96, height: 46), pick: { m.weekArt = a }, hover: { m.hoverWeek = $0 ? a : m.hoverWeek == a ? nil : m.hoverWeek }) {
+                        Tile(id: "week.\(a)", name: a.short, chosen: a == m.weekArt, main: main, size: CGSize(width: 96, height: 46), pick: { m.weekArt = a }, hover: { m.hoverWeek = $0 ? a : m.hoverWeek == a ? nil : m.hoverWeek }) {
                             Canvas { g, _ in g.withCGContext { a.draw($0, CGRect(x: 0, y: 0, width: 54, height: 30), m.week, t: 1.2, ultra: m.ultra) } }.frame(width: 54, height: 30)
                         }
                     }
@@ -346,7 +358,7 @@ struct SettingsPage: View {
             }
             section("TOUCH BAR") { EmptyView() } content: {
                 card {
-                    row("Leiste immer groß anzeigen", "Mit dem ✕ links daneben wird sie klein, mit Antippen wieder groß", $m.expanded)
+                    row("Leiste immer groß anzeigen", "Mit dem ✕ links daneben wird sie klein, mit Antippen wieder groß", $m.expanded).spot("expanded")
                     line
                     row("Kleines Tierchen ohne Wort, dafür größer", nil, $m.big)
                     line
