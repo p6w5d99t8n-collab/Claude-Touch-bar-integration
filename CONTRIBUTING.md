@@ -21,9 +21,11 @@ If you want to change something bigger, open an issue first so we can talk about
 | `Sources/TrayArt.swift` | the racing agents and the pictures for the weekly limit |
 | `Sources/Usage.swift` | context and limits |
 | `Sources/Breakdown.swift` | what the context and the 5-hour limit are made of |
+| `Sources/Chats.swift` | the list of chats and the steps of Claude's to-do list |
 | `Sources/DeskStore.swift` | reads chat titles from the desktop app |
 | `Sources/WorkflowLog.swift` | counts running agents |
 | `Sources/SettingsWindow.swift` | the settings window |
+| `Sources/Tour.swift` | plays the latest features one after another |
 | `Sources/PrivateTouchBar.swift` | Apple's private Touch Bar interface |
 | `Sources/main.swift` | starts the app, sets up the bar and the menu, and updates what is shown |
 

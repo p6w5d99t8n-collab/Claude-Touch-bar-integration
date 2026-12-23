@@ -16,9 +16,15 @@ The pet changes with whatever Claude is doing. It hides behind a newspaper while
 
 ![All 74 reactions](docs/images/reactions.png)
 
-Next to the pet is the name of the project or chat, then the current step and how long Claude has been at it. On the right are two gauges. The first one shows how full the context is, with a white mark at the point where Claude Code compacts the chat automatically. The second is your 5-hour limit and the time it resets.
+Next to the pet is the name of the project or chat, then the current step and how long Claude has been at it. If Claude works through a to-do list, there is a narrow column in between with one block per step. Green is done, orange is the one it is on, grey is still open.
 
-Tap a gauge to see what is behind it. For the context that is one long bar with the messages, connected services, tools, system prompt and skills, and the space left until the chat gets compacted. For the limit it is how much went to this chat, its agents and everything else. The arrow takes you back to the pet.
+On the right are two gauges. The first one shows how full the context is, with a white mark at the point where Claude Code compacts the chat automatically. The second is your 5-hour limit and the time it resets. After the first hour an outline shows how far you will get if you keep going like this. If it won't last, the rest of the bar turns red.
+
+When the limit is used up, the pet goes to sleep and a clock counts down until it resets. Then there is confetti.
+
+![The limit will last, it won't last, it is used up, and it has reset](docs/images/limit.png)
+
+Tap a gauge to see what is behind it. For the context that is one long bar with the messages, connected services, tools, system prompt and skills, and the space left until the chat gets compacted. For the limit it is how much went to this chat, its agents and everything else. The arrow takes you back to the pet. If you do nothing for 15 seconds it goes back by itself, and the edge of the arrow shows how much time is left.
 
 ![What you see after tapping the context and the limit](docs/images/breakdown.png)
 
@@ -36,6 +42,14 @@ The little window beside the brightness and volume buttons shows them running. A
 
 The ✕ closes the wide bar. The pet then moves into the little window until you tap it.
 
+## Switching chats
+
+Tap the text next to the pet to see your recent chats. Each one has its own pet, and the ones waiting for you come first. Tap a chat and it opens in Claude.
+
+![Three chats, one of them waiting for permission](docs/images/chats.png)
+
+Tapping the pet tickles it.
+
 ## Answering from the Touch Bar
 
 ![A question, a permission request and a command that is too long](docs/images/questions.png)
@@ -45,8 +59,6 @@ When Claude asks you to choose between options, they appear as buttons.
 If it needs permission to run a command, open a web page, search the web or read a file, the bar shows the full command or address. You have to keep your finger on "Hold to allow" for 0.7 seconds, so brushing against it does nothing. If the text is too long, has a line break or contains unusual characters, there is no allow button and you have to open the chat. File changes and connected services never get one, because the bar can't show what exactly would happen.
 
 The dialog in Claude still works as usual, so you can answer there instead.
-
-Tapping the pet tickles it. Tapping the text opens the chat.
 
 ## Install
 
@@ -67,7 +79,7 @@ Up to version 1.1 the app was called Touchbar-Tierchen. If you have that one, pu
 
 ## Settings
 
-Click the pet in the menu bar and choose "Settings…". The strip at the top is a live copy of your Touch Bar, and hovering over a tile tries it out before you pick it. There are six styles. A new install starts with Pixel, while the pictures here show Classic.
+Click the pet in the menu bar and choose "Settings…". The strip at the top is a live copy of your Touch Bar, and hovering over a tile tries it out before you pick it. There are six styles. A new install starts with Pixel, while the pictures here show Classic. The "NEW" button plays the latest features on the Touch Bar one after another, with made-up numbers.
 
 ![The settings window](docs/images/settings.png)
 
@@ -81,9 +93,11 @@ Claude Code has hooks, which means it can run a program whenever something happe
 
 That part is guesswork. I had 300 real steps rated automatically and compared the ratings with what the app picked. 282 were right, but I had used half of those steps to fix mistakes. On the other half it was 134 out of 150. One thing it still gets wrong is ffmpeg, which often shows up as painting. The details are in [docs/accuracy.md](docs/accuracy.md).
 
-The size of the context is read from the end of the chat's transcript. The app only takes the token counts from there and ignores the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, every 2 to 15 minutes depending on how fast you are using them up. You can change that or switch it off. It also reads the last values the desktop app has saved.
+The size of the context is read from the end of the chat's transcript. The app takes the token counts from there, and the state of Claude's to-do list if the chat was already running when the app started. It keeps none of the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, every 2 to 15 minutes depending on how fast you are using them up. You can change that or switch it off. It also reads the last values the desktop app has saved.
 
 The parts of the context are worked out from the length of what Claude Code notes in the transcript at the start of a chat. I compared one long chat with what the desktop app shows, and each part was within one percent. The parts of the limit are only an estimate. Anthropic publishes the total and nothing else, so the app weighs every answer in the transcripts by the list price of its model and splits the total accordingly. Whatever you use on your phone or on another computer is not in there.
+
+The outline on the limit gauge assumes that you keep using Claude like in the last 40 minutes. I tried that on 86 past 5-hour windows, with the percentages estimated from the transcripts. When there was no red, the limit did last about nine times out of ten. When there was red, it ran out only about four times out of ten. So take red as a hint to slow down.
 
 The app has no network code of its own and doesn't use or store your login.
 
@@ -97,7 +111,7 @@ Only Claude Code reports what it's doing, so this works for the Code tab and not
 
 ## Development
 
-`scripts/test.sh` runs about 3,900 checks and saves the pictures it draws along the way in `build/images`. You don't need a Touch Bar for it. [CONTRIBUTING.md](CONTRIBUTING.md) lists what is in which file.
+`scripts/test.sh` runs about 6,400 checks and saves the pictures it draws along the way in `build/images`. You don't need a Touch Bar for it. [CONTRIBUTING.md](CONTRIBUTING.md) lists what is in which file.
 
 ## Credits
 

@@ -173,7 +173,7 @@ final class TrayView: AnimatedView {
     }
 }
 
-enum Action: Equatable { case close, open, pet, show(BarView.Page), pick(Int), submit, deny, allow }
+enum Action: Equatable { case close, open, pet, show(BarView.Page), chat(String), more, skip, pick(Int), submit, deny, allow }
 
 struct Zone {
     enum Style { case plain, option, selected, deny, allow, close, none }
@@ -183,35 +183,57 @@ struct Zone {
     var style: Style = .plain
 }
 
-/// Die aufgeklappte Leiste: Projektstatus, die Aufschlüsselung einer Anzeige, eine Frage mit Tasten oder Erlauben/Ablehnen.
+/// Die aufgeklappte Leiste: Projektstatus, die Aufschlüsselung einer Anzeige, alle Chats, eine Frage mit Tasten oder Erlauben/Ablehnen.
 final class BarView: AnimatedView {
     enum Content {
         case none
         case status(Session, Reaction, project: String)
         case demo(Reaction)
+        /// Ein Schild in der Vorführung: Überschrift und eine Zeile dazu.
+        case note(String, String, Reaction)
         case ask(Ask, project: String)
     }
 
-    /// Was die Statusleiste zeigt: das Tier oder, woraus sich Kontext oder Limit zusammensetzen.
-    enum Page { case pet, context, limit }
+    /// Was die Statusleiste zeigt: das Tier, woraus sich Kontext oder Limit zusammensetzen, oder alle Chats.
+    enum Page { case pet, context, limit, chats }
 
     private(set) var content: Content = .none
     var page = Page.pet {
         didSet {
             guard page != oldValue else { return }
-            // Die Aufschlüsselung kommt von rechts herein und geht dorthin zurück.
-            slide = window == nil || frozen != nil ? nil : (oldValue, CACurrentMediaTime())
+            // Die Aufschlüsselung kommt von rechts herein und geht dorthin zurück, aber nur, wenn sie wirklich zu sehen ist.
+            slide = window == nil || frozen != nil || visible(page) == visible(oldValue) ? nil : (oldValue, CACurrentMediaTime())
+            // Beim Hinausgleiten ist die alte Seite noch zu sehen, deshalb wird erst beim Öffnen zurückgeblättert.
+            if page == .chats { chatsFrom = 0; chatSince = [:]; clockChats() }
             arm(0.3)
+            stay()
             rebuild()
             schedule()
         }
     }
     /// Die Gitarren-Nummer hat Vorrang, danach ist die Aufschlüsselung wieder da.
-    var visiblePage: Page { if case .status = content, reaction != .rockt { return page }; return .pet }
+    var visiblePage: Page { visible(page) }
+    private func visible(_ p: Page) -> Page { if case .status = content, reaction != .rockt { return p }; return .pet }
     private var slide: (from: Page, start: Double)?
     private static let slideTime = 0.28
     var slices: [Slice] = [] { didSet { if slices != oldValue { needsDisplay = true } } }
     var limitParts: [Gauge] = [] { didSet { if limitParts != oldValue { needsDisplay = true } } }
+    var chats: [Chat] = [] { didSet { if chats != oldValue { clockChats(); rebuild(); schedule() } } }
+    /// Jede Figur hat ihre eigene Uhr. Sonst springen alle, sobald der gezeigte Chat etwas Neues tut.
+    private var chatSince: [String: (reaction: Reaction, at: Double)] = [:]
+    private func clockChats() { for c in chats where chatSince[c.id]?.reaction != c.reaction { chatSince[c.id] = (c.reaction, CACurrentMediaTime()) } }
+    func time(of c: Chat) -> Double { frozen ?? CACurrentMediaTime() - (chatSince[c.id]?.at ?? 0) }
+    /// Ab hier zeigt die Auswahl: Es passen nur drei Chats auf einmal.
+    private(set) var chatsFrom = 0
+    /// Claudes Liste, ein Eintrag je Schritt; leer = keine.
+    var steps: [Steps.State] = [] { didSet { if steps != oldValue { rebuild() } } }
+    /// So lange ist das 5-Stunden-Limit leer, und niemand arbeitet.
+    var pause: Date? { didSet { if pause != oldValue { rebuild(); schedule() } } }
+    /// Seit wann gefeiert wird, dass es weitergeht.
+    var party: Double? { didSet { if party != oldValue { rebuild(); schedule() } } }
+    static let partyTime = 6.0
+    /// Eine Frage ist weggeklappt: Dann holt ein Tipp auf den Text sie zurück, statt die Chats zu zeigen.
+    var askWaits = false { didSet { if askWaits != oldValue { rebuild() } } }
     var gauges: [Gauge] = [] { didSet { if gauges != oldValue { rebuild() } } }
     static let statusWidth: CGFloat = 616
     private(set) var zones: [Zone] = []
@@ -224,6 +246,10 @@ final class BarView: AnimatedView {
     var onPet: (() -> Void)?
     /// Eine Anzeige oder der Pfeil zurück wurde angetippt.
     var onPage: (() -> Void)?
+    /// Läuft die Vorführung, springt jeder Tipp darin weiter, und nichts Echtes wird ausgelöst.
+    var onSkip: (() -> Void)? { didSet { rebuild() } }
+    /// Ein Chat wurde ausgesucht.
+    var onChat: ((String) -> Void)?
     var onClose: (() -> Void)?
     var onAnswer: ((Ask, [[Int]]) -> Void)?
     var onAllow: ((Ask) -> Void)?
@@ -241,9 +267,45 @@ final class BarView: AnimatedView {
 
     override init(frame: NSRect) { super.init(frame: frame); allowedTouchTypes = .direct }
     required init?(coder: NSCoder) { fatalError() }
-    override var extraFrame: Double? { holdStart != nil || slide != nil ? 1 / 30 : nil }
-    /// Neben den Aufschlüsselungen bewegt sich nichts.
-    override var nextFrame: Double? { visiblePage == .pet ? super.nextFrame : extraFrame }
+    override var extraFrame: Double? {
+        if holdStart != nil || slide != nil { return 1 / 30 }
+        if visiblePage != .pet { return leaveAt.map { _ in 0.1 } }
+        if party != nil { return 1 / 24 }
+        // Zur nächsten vollen Sekunde. Ein fester Abstand käme jedes Mal etwas später, und die Uhr ließe Sekunden aus.
+        return pause.map { let left = max(0, $0.timeIntervalSince(now())); return max(0.05, min(1, left - left.rounded(.down) + 0.02)) }
+    }
+    /// Neben den Aufschlüsselungen bewegt sich nur der Rand am Pfeil, in der Auswahl auch jede Figur.
+    override var nextFrame: Double? {
+        switch visiblePage {
+        case .pet: return super.nextFrame
+        case .context, .limit: return extraFrame
+        case .chats: return ([extraFrame] + chatsShown.map { Mascot.nextFrame($0.reaction, time(of: $0)) }).compactMap { $0 }.min()
+        }
+    }
+
+    // MARK: Von selbst zurück
+
+    /// Nach so vielen Sekunden ohne Berührung kommt das Tier von selbst wieder.
+    var stayTime = 15.0
+    private var leaveAt: Double?
+    private var leaveTimer: Timer?
+    /// Liegt gerade ein Finger auf der Leiste, egal wo?
+    private var fingers = false { didSet { if page != .pet { stay() } } }
+    /// Für Testbilder: wie viel vom Rand am Pfeil noch da ist.
+    var demoLeft: CGFloat?
+
+    private func stay() {
+        leaveTimer?.invalidate()
+        leaveTimer = nil
+        leaveAt = page == .pet ? nil : CACurrentMediaTime() + stayTime
+        guard page != .pet else { return }
+        let t = Timer(timeInterval: stayTime, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            if self.fingers { self.stay() } else { self.perform(.show(.pet)) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        leaveTimer = t
+    }
 
     var ask: Ask? { if case .ask(let a, _) = content { return a }; return nil }
 
@@ -254,7 +316,7 @@ final class BarView: AnimatedView {
         choices = []
         switch new {
         case .none: break
-        case .status(_, let r, _), .demo(let r): setReaction(r)
+        case .status(_, let r, _), .demo(let r), .note(_, _, let r): setReaction(r)
         case .ask(let a, _):
             if case .questions(let qs) = a.kind { choices = qs.map { _ in [] } }
             setReaction(a.tool == "AskUserQuestion" ? .fragt : a.tool == "ExitPlanMode" ? .planDa : .darfIch)
@@ -272,7 +334,29 @@ final class BarView: AnimatedView {
     }
 
     /// Auch nach einem Wechsel der Sprache: Die Beschriftungen der Tasten entstehen hier.
-    func rebuild() { zones = layout(); needsDisplay = true }
+    func rebuild() {
+        let real: [Zone] = layout()
+        zones = onSkip == nil ? real : [Zone(rect: bounds, action: .skip, style: .none)]
+        needsDisplay = true
+    }
+
+    /// Zeigt dasselbe wie eine andere Leiste, für die Vorschau in den Einstellungen.
+    func follow(_ b: BarView) {
+        gauges = b.gauges
+        slices = b.slices
+        limitParts = b.limitParts
+        steps = b.steps
+        chats = b.chats
+        pause = b.pause
+        party = b.party
+        page = b.page
+        chatsFrom = b.chatsFrom
+        // Zurück geht es, wenn das Vorbild zurückgeht.
+        leaveTimer?.invalidate()
+        leaveTimer = nil
+        leaveAt = b.leaveAt
+        show(b.content)
+    }
 
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); rebuild() }
 
@@ -281,7 +365,9 @@ final class BarView: AnimatedView {
     /// Fragen gehen über die ganze Touch Bar, dort gibt es kein ✕ von macOS. Neben der Statusleiste steht schon eins.
     private var ownClose: Bool { ask != nil }
     private var animalX: CGFloat { ownClose ? 37 : 1 }
-    private var textX: CGFloat { animalX + 61 }
+    private var showsSteps: Bool { if case .status = content { return !steps.isEmpty && pause == nil && party == nil }; return false }
+    /// Die Säule für die Schritte steht zwischen Tier und Text. Der Text macht ihr etwas Platz.
+    private var textX: CGFloat { animalX + 61 + (showsSteps ? 8 : 0) }
     private static let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
     private static let monoAdvance = ("0" as NSString).size(withAttributes: [.font: mono]).width
     private static let labelWidth: CGFloat = 104, denyWidth: CGFloat = 84, openWidth: CGFloat = 126
@@ -295,7 +381,6 @@ final class BarView: AnimatedView {
     static let gaugeWidths: [CGFloat] = [112, 134]
     static let gaugeFonts = (label: NSFont.systemFont(ofSize: 11), value: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold))
     private static let gaugeGap: CGFloat = 14
-    /// Wo die Anzeigen für Kontext und Limit beginnen.
     private var gaugeX: CGFloat {
         let n = min(gauges.count, Self.gaugeWidths.count)
         return bounds.width - 6 - Self.gaugeWidths.prefix(n).reduce(0, +) - CGFloat(max(0, n - 1)) * Self.gaugeGap
@@ -328,9 +413,12 @@ final class BarView: AnimatedView {
         NSColor(white: 0.24, alpha: 1).setFill()
         NSBezierPath(roundedRect: track, xRadius: 3.5, yRadius: 3.5).fill()
         if let p = g.part, p > 0 {
-            let color: NSColor = g.tint.map(paint) ?? (p >= 0.9 ? NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1) : p >= 0.75 ? .systemYellow : ultracode ? Rock.purple : clay)
+            let used = NSRect(x: x, y: 19, width: max(7, w * CGFloat(p)), height: 7)
+            let red = NSColor(srgbRed: 1, green: 0.36, blue: 0.33, alpha: 1)
+            let color: NSColor = g.tint.map(paint) ?? (p >= 0.9 ? red : p >= 0.75 ? .systemYellow : ultracode ? Rock.purple : clay)
+            if let a = g.ahead { drawForecast(a, used, track, p >= 0.9 ? .systemYellow : color) }
             (color.blended(withFraction: g.old ? 0.55 : 0, of: .black) ?? color).setFill()
-            NSBezierPath(roundedRect: NSRect(x: x, y: 19, width: max(7, w * CGFloat(p)), height: 7), xRadius: 3.5, yRadius: 3.5).fill()
+            NSBezierPath(roundedRect: used, xRadius: 3.5, yRadius: 3.5).fill()
         }
         // Abgerundeter Strich, etwas höher als der Balken; der dunkle Rand hebt ihn auch vom gefüllten Teil ab.
         if let m = g.mark {
@@ -339,6 +427,33 @@ final class BarView: AnimatedView {
             NSBezierPath(roundedRect: line.insetBy(dx: -1.5, dy: -1), xRadius: 3, yRadius: 3).fill()
             NSColor(white: 0.95, alpha: 1).setFill()
             NSBezierPath(roundedRect: line, xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    }
+
+    /// So weit käme es bis zum Ende des Fensters: ein Umriss, der links offen in den verbrauchten Teil übergeht.
+    /// Reicht es nicht, ist er rot gefüllt. Den verbrauchten Teil malt danach `draw` darüber.
+    private func drawForecast(_ ahead: Double, _ used: NSRect, _ track: NSRect, _ color: NSColor) {
+        let gap: CGFloat = 2, end = track.minX + track.width * CGFloat(min(1, ahead))
+        guard end > used.maxX + gap else { return }
+        func pill(_ r: NSRect) -> NSBezierPath { NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2) }
+        let whole = NSRect(x: track.minX, y: track.minY, width: end - track.minX, height: track.height)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        // Erst ab der Rundung des verbrauchten Teils, sonst schimmert die Farbe an seinem Rand durch.
+        NSRect(x: used.maxX - used.height / 2, y: track.minY, width: track.maxX - used.maxX + used.height / 2, height: track.height).clip()
+        if ahead >= 1 {
+            // Dunkler als das Rot ab 90 Prozent. Das wäre neben Orange kaum zu erkennen.
+            NSColor(srgbRed: 0.68, green: 0.04, blue: 0.08, alpha: 1).setFill()
+            pill(whole).fill()
+            NSColor.black.setFill()
+            pill(NSRect(x: used.minX, y: used.minY, width: used.width + gap, height: used.height)).fill()
+        } else {
+            NSColor.black.setFill()
+            pill(whole).fill()
+            color.setStroke()
+            let edge = pill(whole.insetBy(dx: 0.75, dy: 0.75))
+            edge.lineWidth = 1.5
+            edge.stroke()
         }
     }
 
@@ -358,6 +473,86 @@ final class BarView: AnimatedView {
         guard let a = Self.arrow else { return }
         a.draw(in: NSRect(x: Self.backRect.midX - a.size.width / 2, y: Self.backRect.midY - a.size.height / 2, width: a.size.width, height: a.size.height),
                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        // Der Rand läuft ab: Ist er weg, kommt das Tier wieder.
+        guard let left = demoLeft ?? leaveAt.map({ CGFloat(max(0, min(1, ($0 - CACurrentMediaTime()) / stayTime))) }), left > 0, let c = NSGraphicsContext.current?.cgContext else { return }
+        let r = Self.backRect.insetBy(dx: 1, dy: 1), k: CGFloat = 5, whole = 2 * (r.width + r.height) - 8 * k + 2 * .pi * k
+        c.saveGState()
+        c.addPath(CGPath(roundedRect: r, cornerWidth: k, cornerHeight: k, transform: nil))
+        c.setStrokeColor((ultracode ? Rock.purple : clay).cgColor)
+        c.setLineWidth(1.5)
+        c.setLineDash(phase: 0, lengths: [whole * left, whole])
+        c.strokePath()
+        c.restoreGState()
+    }
+
+    // MARK: Alle Chats
+
+    private static let chatsAtOnce = 3
+    private var chatsShown: [Chat] { Array(chats.dropFirst(chatsFrom).prefix(Self.chatsAtOnce)) }
+    private var moreRect: CGRect { CGRect(x: bounds.width - 40, y: 0, width: 40, height: bounds.height) }
+    private func chatRect(_ i: Int) -> CGRect {
+        let from: CGFloat = 40, all = (chats.count > Self.chatsAtOnce ? moreRect.minX : bounds.width) - from
+        let w = min(285, all / CGFloat(max(1, min(chats.count, Self.chatsAtOnce))))
+        return CGRect(x: from + CGFloat(i) * w, y: 0, width: w, height: bounds.height)
+    }
+
+    private func drawChats(_ c: CGContext) {
+        for (i, chat) in chatsShown.enumerated() {
+            let r = chatRect(i), x = r.minX + 62, w = r.width - 66
+            Mascot.draw(c, bounds: CGRect(x: r.minX + 3, y: 0, width: 54, height: bounds.height), chat.reaction, t: time(of: chat), outfit: outfit, count: 2)
+            text(chat.title, NSRect(x: x, y: 0, width: w, height: 16), Self.titleFont, chat.here ? (ultracode ? Rock.light : clay) : .white)
+            let fits = (chat.text as NSString).size(withAttributes: [.font: Self.restFont]).width <= w
+            text(fits ? chat.text : chat.reaction.words.short, NSRect(x: x, y: 15, width: w, height: 15), Self.restFont, chat.needsYou ? paint(.gold) : NSColor(white: 0.7, alpha: 1))
+        }
+        guard chats.count > Self.chatsAtOnce else { return }
+        let rest = chats.count - chatsFrom - chatsShown.count
+        text(rest > 0 ? "+\(rest)" : "↺", moreRect, Self.titleFont, .white, align: .center)
+    }
+
+    // MARK: Schritte
+
+    /// Eine schmale Säule, die sich von unten nach oben füllt: grün ist fertig, farbig ist jetzt dran.
+    private func drawSteps() {
+        let n = CGFloat(steps.count), x = animalX + 57, w: CGFloat = 5, top: CGFloat = 1, all = bounds.height - 2 * top
+        if hasWorld {
+            NSColor(white: 0, alpha: 0.7).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x - 1.5, y: 0, width: w + 3, height: bounds.height), xRadius: 2, yRadius: 2).fill()
+        }
+        // Auf halbe Punkte genau, sonst verschwimmen die Lücken.
+        let gap: CGFloat = n > 14 ? 0 : n > 7 ? 1 : 1.5
+        func edge(_ i: CGFloat) -> CGFloat { ((all + gap) / n * i * 2).rounded() / 2 }
+        for (i, s) in steps.enumerated() {
+            let from = edge(CGFloat(i)), to = edge(CGFloat(i + 1)) - gap
+            (s == .done ? NSColor(srgbRed: 0.42, green: 0.75, blue: 0.42, alpha: 1) : s == .now ? (ultracode ? Rock.light : NSColor(srgbRed: 1, green: 0.62, blue: 0.3, alpha: 1)) : NSColor(white: 0.32, alpha: 1)).setFill()
+            NSRect(x: x, y: top + all - to, width: w, height: max(0.5, to - from)).fill()
+        }
+    }
+
+    // MARK: Limit leer und wieder frei
+
+    private func drawPause(_ until: Date) {
+        let left = max(0, until.timeIntervalSince(now())), s = Int(left.rounded(.up))
+        let clock = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+        let right = NSRect(x: bounds.width - 126, y: 0, width: 120, height: bounds.height), from = written[0].upperBound + 20
+        text(clock, right, .monospacedDigitSystemFont(ofSize: 24, weight: .bold), .white, align: .right, edge: onGrass)
+        let track = NSRect(x: from, y: 11, width: right.minX - from, height: 8)
+        NSColor(white: 0.24, alpha: 1).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4).fill()
+        paint(.violet).setFill()
+        NSBezierPath(roundedRect: NSRect(x: from, y: 11, width: max(8, track.width * CGFloat(max(0, min(1, 1 - left / (5 * 3600))))), height: 8), xRadius: 4, yRadius: 4).fill()
+    }
+
+    private func drawParty(_ since: Double) {
+        let t = frozen ?? CACurrentMediaTime() - since, from = written[0].upperBound + 14, w = bounds.width - from
+        guard t < Self.partyTime, w > 0 else { return }
+        let colors = [paint(.gold), paint(.teal), paint(.sky), paint(.violet), clay]
+        for i in 0..<110 {
+            // Feste, aber bunt verteilte Startwerte je Schnipsel
+            func some(_ k: Int) -> CGFloat { let v = sin(Double(i * 37 + k * 101) * 12.9898) * 43758.5453; return CGFloat(v - v.rounded(.down)) }
+            let y = (some(2) * 44 + CGFloat(t) * (12 + 16 * some(3))).truncatingRemainder(dividingBy: 44) - 8
+            colors[i % colors.count].withAlphaComponent(CGFloat(max(0, min(1, (Self.partyTime - t) / 0.8)))).setFill()
+            NSRect(x: from + some(1) * w + CGFloat(sin(t * 3 + Double(i))) * 2, y: y, width: 3, height: i % 2 == 0 ? 3 : 2).fill()
+        }
     }
 
     private static func width(_ s: String, _ f: NSFont) -> CGFloat { ceil((s as NSString).size(withAttributes: [.font: f]).width) }
@@ -435,14 +630,28 @@ final class BarView: AnimatedView {
         switch content {
         case .none: return []
         case .demo: textWidth = gaugeX - textX - 14
+        case .note: textWidth = w - textX - 6
         case .status:
             textWidth = gaugeX - textX - 14
-            guard visiblePage == .pet else { return [Zone(rect: CGRect(x: 0, y: 0, width: Self.partsX - 6, height: h), action: .show(.pet), style: .none)] }
+            guard visiblePage == .pet else {
+                let back = Zone(rect: CGRect(x: 0, y: 0, width: Self.partsX - 10, height: h), action: .show(.pet), style: .none)
+                guard visiblePage == .chats else { return [back] }
+                return [back] + chatsShown.enumerated().map { Zone(rect: chatRect($0).insetBy(dx: 3, dy: 0), action: .chat($1.id), style: .none) }
+                    + (chats.count > Self.chatsAtOnce ? [Zone(rect: moreRect.insetBy(dx: 3, dy: 0), action: .more, style: .none)] : [])
+            }
+            if pause != nil || party != nil { textWidth = 200 }
             out.append(Zone(rect: CGRect(x: 0, y: 0, width: textX - 4, height: h), action: .pet, style: .none))
-            // Jede Anzeige führt zu ihrer Aufschlüsselung, der Text dazwischen zum Chat.
+            // Jede Anzeige führt zu ihrer Aufschlüsselung, der Text dazwischen zu allen Chats.
+            let chats = askWaits ? Action.open : .show(.chats)
+            if party != nil { out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: w - textX + 4, height: h), action: chats, style: .none)); break }
+            if pause != nil {
+                out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: 200, height: h), action: chats, style: .none))
+                out.append(Zone(rect: CGRect(x: textX + 196, y: 0, width: w - textX - 196, height: h), action: .show(.limit), style: .none))
+                break
+            }
             let half = Self.gaugeGap / 2
             let from = gauges.isEmpty ? w : gaugeX - half
-            out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: from - textX + 4, height: h), action: .open, style: .none))
+            out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: from - textX + 4, height: h), action: chats, style: .none))
             if !gauges.isEmpty { out.append(Zone(rect: CGRect(x: from, y: 0, width: Self.gaugeWidths[0] + 2 * half, height: h), action: .show(.context), style: .none)) }
             if gauges.count > 1 { let x = from + Self.gaugeWidths[0] + 2 * half; out.append(Zone(rect: CGRect(x: x, y: 0, width: w - x, height: h), action: .show(.limit), style: .none)) }
         case .ask(let a, _):
@@ -486,8 +695,11 @@ final class BarView: AnimatedView {
     var titles: (title: String, rest: String)? {
         switch content {
         case .none, .ask: return nil
+        case .status where party != nil: return (Language.text.goesOn, Language.text.limitFree)
+        case .status where pause != nil: return (Language.text.limitEmpty, Language.text.pause(Language.text.clock(pause!)))
         case .status(let s, let r, let project): return (project, Words.long(s, r, now: now()) { ($0 as NSString).size(withAttributes: [.font: Self.restFont]).width <= textWidth })
         case .demo(let r): return (r.words.short, r.words.long)
+        case .note(let title, let rest, _): return (title, rest)
         }
     }
     /// Wo in der Leiste etwas zu lesen ist, von x bis x.
@@ -499,7 +711,7 @@ final class BarView: AnimatedView {
         return [textX...(textX + max(0, min(measured.width, textWidth)))]
     }
     /// Und wo die Anzeigen für Kontext und Limit stehen.
-    private var gaugeRange: [ClosedRange<CGFloat>] { titles == nil || gauges.isEmpty ? [] : [min(gaugeX, bounds.width)...bounds.width] }
+    private var gaugeRange: [ClosedRange<CGFloat>] { pause != nil || party != nil ? [min(280, bounds.width)...bounds.width] : titles == nil || gauges.isEmpty ? [] : [min(gaugeX, bounds.width)...bounds.width] }
     /// Name, Status und Anzeigen stehen vor hellem Gras; ein schmaler dunkler Rand um die Buchstaben hält sie lesbar. Bei Fragen bleibt es hinter dem Text dunkel.
     private var onGrass: Bool { meadow != nil && !ultracode && titles != nil }
     private var measured: (titles: (title: String, rest: String), width: CGFloat) = (("", ""), 0)
@@ -525,7 +737,11 @@ final class BarView: AnimatedView {
     private func draw(_ page: Page, _ c: CGContext) {
         if page != .pet {
             drawBack()
-            if page == .context { drawContext() } else { drawLimit() }
+            switch page {
+            case .context: drawContext()
+            case .limit: drawLimit()
+            default: drawChats(c)
+            }
             return
         }
         let lawn = ultracode || meadow == nil ? nil : self.lawn
@@ -545,10 +761,12 @@ final class BarView: AnimatedView {
             let (title, rest) = titles
             text(title, NSRect(x: textX, y: 0, width: textWidth, height: 16), Self.titleFont, ultracode ? Rock.light : .white, edge: onGrass)
             text(rest, NSRect(x: textX, y: 15, width: textWidth, height: 15), Self.restFont, NSColor(white: onGrass ? 0.95 : hasWorld ? 0.86 : 0.7, alpha: 1), edge: onGrass)
-            drawGauges()
+            if party == nil, pause == nil { drawGauges() }
+            if showsSteps { drawSteps() }
+            if let party { drawParty(party) } else if let pause { drawPause(pause) }
         }
         switch content {
-        case .none, .status, .demo: break
+        case .none, .status, .demo, .note: break
         case .ask(let a, let project):
             switch a.kind {
             case .openOnly:
@@ -650,6 +868,7 @@ final class BarView: AnimatedView {
     private func zone(at p: CGPoint) -> Zone? { zones.first { $0.rect.insetBy(dx: -3, dy: -10).contains(p) } }
 
     override func touchesBegan(with event: NSEvent) {
+        fingers = true
         guard touched == nil, let t = event.touches(matching: .began, in: self).first, let z = zone(at: t.location(in: self)) else { return }
         guard CACurrentMediaTime() >= armedAt || z.action == .close else { return }
         touched = (t.identity, z)
@@ -663,12 +882,16 @@ final class BarView: AnimatedView {
     }
 
     override func touchesEnded(with event: NSEvent) {
+        fingers = !event.touches(matching: .touching, in: self).isEmpty
         guard let touched, event.touches(matching: .ended, in: self).contains(where: { $0.identity.isEqual(touched.id) }) else { return }
         cancelTouch()
         if touched.zone.action != .allow { perform(touched.zone.action) }   // Erlauben gibt es nur durch Halten
     }
 
-    override func touchesCancelled(with event: NSEvent) { cancelTouch() }
+    override func touchesCancelled(with event: NSEvent) {
+        fingers = !event.touches(matching: .touching, in: self).isEmpty
+        cancelTouch()
+    }
 
     private func startHold(_ a: Ask) {
         holdStart = CACurrentMediaTime()
@@ -696,6 +919,14 @@ final class BarView: AnimatedView {
         case .open: onOpen?()
         case .pet: onPet?()
         case .show(let p): page = p; onPage?()
+        case .chat(let id): page = .pet; onPage?(); onChat?(id)
+        case .skip: onSkip?()
+        case .more:
+            chatsFrom = chatsFrom + Self.chatsAtOnce < chats.count ? chatsFrom + Self.chatsAtOnce : 0
+            arm(0.2)
+            stay()
+            rebuild()
+            schedule()
         case .deny: if let ask { onDeny?(ask) }
         case .allow: break
         case .pick(let i):

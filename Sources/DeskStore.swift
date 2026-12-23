@@ -11,6 +11,7 @@ struct DeskSession {
     var ultracode = false
     var model = ""
     var ids: [String] = []    // Claude-Code-Sitzungen dieses Chats, die aktuelle zuerst
+    var archived = false
 
     /// Projektname für die Leiste. Sitzungen ohne eigenen Ordner heißen wie der Chat.
     var project: String {
@@ -77,7 +78,7 @@ final class DeskStore {
                     cache[path] = (mtime, ids, DeskSession(localID: id, title: o["title"] as? String ?? "", folder: folder,
                                                            focused: Date(timeIntervalSince1970: ms / 1000),
                                                            ultracode: (o["sessionSettings"] as? [String: Any])?["ultracode"] as? Bool ?? false,
-                                                           model: o["model"] as? String ?? "", ids: ids))
+                                                           model: o["model"] as? String ?? "", ids: ids, archived: o["isArchived"] as? Bool ?? false))
                 }
             }
         }

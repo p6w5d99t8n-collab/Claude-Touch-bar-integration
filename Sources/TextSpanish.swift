@@ -125,6 +125,8 @@ struct Spanish: Texts {
     let context = "Contexto", fiveHours = "5 h", outOf = "/"
     func until(_ clock: String) -> String { " · hasta " + clock }
     func until(day: String) -> String { " · hasta el " + day }
+    let limitEmpty = "Límite alcanzado", goesOn = "¡Seguimos!", limitFree = "el límite está libre otra vez"
+    func pause(_ clock: String) -> String { "en pausa hasta " + clock }
     let days = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], shortDays = ["DO", "LU", "MA", "MI", "JU", "VI", "SA"]
     let weekPixels = "SEM.", leftPixels = "QUEDA", untilPixels = "FIN"
 
@@ -181,6 +183,19 @@ struct Spanish: Texts {
     let language = "Idioma", likeTheMac = "COMO EL MAC"
     let demo = "Demostración", demoAgents = "AGENTES", demoAll = "TODAS"
     let demoRockHelp = "La animación de la guitarra", demoAgentsHelp = "El mundo de Ultracode, de 0 a 14 agentes", demoAllHelp = "Todas las reacciones, una tras otra"
+    let demoNew = "NOVEDADES", demoNewHelp = "Las novedades, despacio y una tras otra, algo más de dos minutos"
+    let tourChats = ["Estación meteorológica", "Ordenar recetas", "Planear el viaje", "Página web", "Ordenar las fotos"]
+    func tour(_ s: Tour.Stop) -> (title: String, text: String) {
+        switch s {
+        case .start: return ("Novedades", "va despacio, toca para saltar")
+        case .steps: return ("Pasos junto a la mascota", "verde: hecho, naranja: en curso, gris: pendiente")
+        case .limit: return ("Previsión del límite", "contorno: hasta dónde llegas, relleno rojo: no alcanza")
+        case .chats: return ("Todos los chats", "aparecen al tocar el título")
+        case .back: return ("Vuelve sola", "tras 15 segundos, el borde de la flecha se agota")
+        case .empty: return ("Límite agotado", "una pausa con reloj y luego sigue")
+        case .end: return ("Eso es todo", "ahora todo vuelve a ser como antes")
+        }
+    }
     let pickOnTouchBar = "Elegir en la Touch Bar"
     let costumes = "Disfraz según la época del año", costumesInfo = "Gorro de Navidad, calabaza, gafas de sol y gorro de fiesta"
     let letItGrow = "Ver cómo crece", worldInfo = "Con Ultracode siempre se ve el mundo morado."

@@ -125,6 +125,8 @@ struct German: Texts {
     let context = "Kontext", fiveHours = "5 Std."
     func until(_ clock: String) -> String { " · bis " + clock }
     func until(day: String) -> String { " · bis " + day }
+    let limitEmpty = "Limit erreicht", goesOn = "Es geht weiter!", limitFree = "das Limit ist wieder frei"
+    func pause(_ clock: String) -> String { "macht Pause bis " + clock }
     let days = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"], shortDays = ["SO", "MO", "DI", "MI", "DO", "FR", "SA"]
     let weekPixels = "WOCHE", leftPixels = "NOCH", untilPixels = "BIS"
 
@@ -181,6 +183,19 @@ struct German: Texts {
     let language = "Sprache", likeTheMac = "WIE DER MAC"
     let demo = "Vorführen", demoAll = "ALLES"
     let demoRockHelp = "Die Gitarren-Animation", demoAgentsHelp = "Die Ultracode-Welt mit 0 bis 14 Agents", demoAllHelp = "Alle Reaktionen nacheinander"
+    let demoNew = "NEUES", demoNewHelp = "Die neuen Funktionen langsam nacheinander, gut zwei Minuten"
+    let tourChats = ["Wetterstation", "Rezepte sortieren", "Urlaub planen", "Webseite", "Fotos aufräumen"]
+    func tour(_ s: Tour.Stop) -> (title: String, text: String) {
+        switch s {
+        case .start: return ("Neue Funktionen", "läuft langsam durch, antippen springt weiter")
+        case .steps: return ("Schritte neben der Figur", "grün ist fertig, orange gerade dran, grau noch offen")
+        case .limit: return ("Vorschau fürs Limit", "Umriss: so weit kommst du, rot gefüllt: es reicht nicht")
+        case .chats: return ("Alle Chats", "erscheinen, wenn du auf den Titel tippst")
+        case .back: return ("Von selbst zurück", "nach 15 Sekunden, der Rand am Pfeil läuft ab")
+        case .empty: return ("Limit leer", "eine Pause mit Uhr, danach geht es weiter")
+        case .end: return ("Das war alles", "jetzt ist alles wieder wie vorher")
+        }
+    }
     let pickOnTouchBar = "Auf der Touch Bar aussuchen"
     let costumes = "Verkleidung je nach Jahreszeit", costumesInfo = "Weihnachtsmütze, Kürbis, Sonnenbrille und Partyhut"
     let letItGrow = "Wachsen lassen", worldInfo = "Bei Ultracode ist immer die lila Welt zu sehen."

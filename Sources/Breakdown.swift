@@ -237,8 +237,8 @@ final class SpendingLog {
 
 extension Gauge {
     /// Das Limit wie immer, daneben, wer es verbraucht hat, und die Woche. `share` ist nil, solange noch gelesen wird.
-    static func limitParts(_ v: PlanLimit.Value?, _ share: SpendingLog.Share?, now: Date, every: Double = 0, calendar: Calendar = .current) -> [Gauge] {
-        let say = Language.text, total = Gauge.limit(v, now: now, every: every, calendar: calendar), week = Week(v, now: now, calendar: calendar)
+    static func limitParts(_ v: PlanLimit.Value?, _ share: SpendingLog.Share?, now: Date, every: Double = 0, ahead: Double? = nil, calendar: Calendar = .current) -> [Gauge] {
+        let say = Language.text, total = Gauge.limit(v, now: now, every: every, ahead: ahead, calendar: calendar), week = Week(v, now: now, calendar: calendar)
         func one(_ label: String, _ n: Int?, _ tint: Tint, old: Bool) -> Gauge {
             Gauge(label: label, value: n.map(say.percent) ?? "–", part: n.map { min(1, Double($0) / 100) }, old: old, tint: tint)
         }

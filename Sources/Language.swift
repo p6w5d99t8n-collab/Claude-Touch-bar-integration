@@ -69,6 +69,11 @@ protocol Texts {
     /// Hängt hinter der Prozentzahl.
     func until(_ clock: String) -> String
     func until(day: String) -> String
+    /// Das 5-Stunden-Limit ist leer, und danach geht es wieder.
+    var limitEmpty: String { get }
+    func pause(_ clock: String) -> String
+    var goesOn: String { get }
+    var limitFree: String { get }
     /// Sonntag zuerst, wie im Kalender von macOS.
     var days: [String] { get }
     /// Dasselbe in der Pixelschrift, zwei Buchstaben.
@@ -120,6 +125,11 @@ protocol Texts {
     var demoRockHelp: String { get }
     var demoAgentsHelp: String { get }
     var demoAllHelp: String { get }
+    var demoNew: String { get }
+    var demoNewHelp: String { get }
+    /// Die Schilder in der Vorführung der Neuerungen und die erfundenen Chats darin.
+    func tour(_ s: Tour.Stop) -> (title: String, text: String)
+    var tourChats: [String] { get }
     var pickOnTouchBar: String { get }
     var costumes: String { get }
     var costumesInfo: String { get }

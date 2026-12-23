@@ -29,6 +29,7 @@ struct Session {
     var contextSize: Int?
     var compactAt: Int?     // hier fasst Claude Code von selbst zusammen
     var compactsItself = false
+    var steps = Steps()
     var answering = false     // der letzte Schritt vor der Antwort an dich ist getan
     var behind: [Reaction] = [], behindSince = Date.distantPast     // was nach der Antwort im Hintergrund weiterläuft
 
@@ -230,6 +231,8 @@ final class Store {
         switch event {
         case "SessionStart":
             if e["source"] as? String != "compact" { set(.idle); s.workStart = nil; s.running = [:]; s.helpers = [:]; s.behind = []; moment(.hallo, 4) }
+            // Wird ein Chat fortgesetzt, gilt seine Liste weiter, sobald Claude sie wieder anfasst.
+            if e["source"] as? String == "resume" { s.steps.newTask() } else if e["source"] as? String != "compact" { s.steps = Steps() }
         case "UserPromptSubmit" where Classify.isNews(e["prompt"] as? String ?? ""):
             // Etwas im Hintergrund ist fertig. Claude macht von selbst weiter, und die Uhr läuft weiter.
             s.running = [:]; s.answering = false
@@ -239,6 +242,8 @@ final class Store {
         case "UserPromptSubmit":
             s.answering = false
             drop { $0.session == sid }
+            // Schreibst du mitten in der Arbeit dazwischen, geht die Liste weiter.
+            if [.idle, .done, .failed].contains(s.activity) { s.steps.newTask() }
             s.workStart = t
             s.running = [:]
             set(.thinking)
@@ -269,6 +274,7 @@ final class Store {
         case "PostToolUse", "PostToolUseFailure":
             drop { $0.session == sid && $0.tool == tool && Self.same($0, input) }
             let known = s.running.removeValue(forKey: key) != nil
+            if event == "PostToolUse", agent == nil { s.steps.apply(tool, input, answer: e["tool_response"]) }
             if event == "PostToolUseFailure", agent == nil, e["is_interrupt"] as? Bool != true,
                !Classify.foundNothing(input["command"] as? String ?? "", e["error"] as? String ?? "") { moment(.hoppla, 2.6) }
             // Was im Hintergrund weiterläuft, meldet sich sofort fertig. Zu sehen sein soll es trotzdem kurz.
@@ -310,6 +316,7 @@ final class Store {
             drop { $0.session == sid }
             s.running = [:]; s.answering = false; s.momentEnd = t
             if !(e["last_assistant_message"] as? String ?? "").isEmpty { moment(.antwortet, 2.2) }
+            s.steps.answered()
             set(.done)
         case "StopFailure":
             drop { $0.session == sid }
@@ -421,6 +428,8 @@ final class Store {
 
     func setContext(_ id: String, _ tokens: Int) { sessions[id]?.contextUsed = tokens }
     func setCompact(_ id: String, _ tokens: Int?) { sessions[id]?.compactAt = tokens }
+    /// Was Claude inzwischen selbst gemeldet hat, ist neuer.
+    func setSteps(_ id: String, _ steps: Steps) { if let s = sessions[id] { sessions[id]!.steps.recover(steps, answered: ![.thinking, .tool, .waiting].contains(s.activity)) } }
 
     /// Neuer Stand aus den Protokollen. Über Agents eines Workflows weiß das Protokoll am besten Bescheid. Gibt zurück, ob sich etwas geändert hat.
     func setAgents(_ id: String, _ flows: WorkflowLog.Count, vanished: Set<String>) -> Bool {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4 (23 December 2026)
+
+- A column next to the pet shows the steps of Claude's to-do list.
+- An outline on the 5-hour gauge shows how far the limit will get you. If it won't last, the rest of the bar turns red.
+- Tapping the text shows your recent chats. Tap one to open it in Claude. Before, tapping the text opened the current chat.
+- When the 5-hour limit is used up, the pet sleeps and a clock counts down until it resets.
+- The breakdowns and the list of chats close by themselves after 15 seconds.
+- A "NEW" button in the settings plays these features on the Touch Bar.
+
 ## 1.3 (23 December 2026)
 
 - Tapping the context gauge shows what fills the context, and how much space is left until the chat gets compacted.

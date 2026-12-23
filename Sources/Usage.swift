@@ -11,6 +11,7 @@ struct Gauge: Equatable {
     var old = false         // Wert ist nicht mehr frisch
     var mark: Double?       // 0…1: hier fasst Claude Code den Chat von selbst zusammen
     var tint: Tint?         // eigene Farbe; nil = je nach Füllstand
+    var ahead: Double?      // so weit käme es bis zum Ende, wenn es so weitergeht; ab 1 reicht es nicht
 
     static func context(used: Int?, size: Int?, compact: Int? = nil) -> Gauge {
         let say = Language.text
@@ -21,14 +22,14 @@ struct Gauge: Equatable {
     }
 
     /// `every`: So oft wird gefragt. Erst wenn eine Antwort deutlich länger ausbleibt, gilt der Wert als alt.
-    static func limit(_ v: PlanLimit.Value?, now: Date, every: Double = 0, calendar: Calendar = .current) -> Gauge {
+    static func limit(_ v: PlanLimit.Value?, now: Date, every: Double = 0, ahead: Double? = nil, calendar: Calendar = .current) -> Gauge {
         let say = Language.text
         guard let v else { return Gauge(label: say.fiveHours, value: "–", part: nil) }
         let old = now.timeIntervalSince(v.at) > max(20 * 60, every + 5 * 60)
         // Das Fenster ist abgelaufen und beginnt wieder bei null. Ist die Antwort alt, wissen wir nicht, was seitdem war.
         if now >= (v.resets ?? v.at.addingTimeInterval(5 * 3600)) { return Gauge(label: say.fiveHours, value: old ? "–" : say.percent(0), part: old ? nil : 0) }
         let text = say.percent(Int(v.percent.rounded())) + (v.resets.map { say.until(say.clock($0, calendar)) } ?? "")
-        return Gauge(label: say.fiveHours, value: text, part: min(1, v.percent / 100), old: old)
+        return Gauge(label: say.fiveHours, value: text, part: min(1, v.percent / 100), old: old, ahead: old ? nil : ahead)
     }
 
     static func tokens(_ n: Int) -> String {
@@ -204,6 +205,15 @@ final class PlanLimit {
         guard let new = seen.last, let old = seen.last(where: { new.at.timeIntervalSince($0.at) >= 90 }), new.percent >= old.percent else { return nil }
         return (new.percent - old.percent) / (new.at.timeIntervalSince(old.at) / 60)
     }
+    /// So voll wäre das 5-Stunden-Limit am Ende des Fensters, 1 = ganz leer gebraucht; nil = noch nicht abzuschätzen.
+    var ahead: Double? { value.flatMap { Self.ahead($0, seen) } }
+    /// Gerechnet wird mit dem Tempo der letzten 40 Minuten. An 86 früheren Fenstern traf das besser als der Durchschnitt seit Beginn,
+    /// und in der ersten Stunde lag jede Schätzung weit daneben.
+    static func ahead(_ v: Value, _ seen: [Value]) -> Double? {
+        guard let end = v.resets, case let left = end.timeIntervalSince(v.at), left > 0, left <= 4 * 3600,
+              let old = seen.first(where: { (1200...2400).contains(v.at.timeIntervalSince($0.at)) && $0.at >= end.addingTimeInterval(-5 * 3600) }), v.percent >= old.percent else { return nil }
+        return (v.percent + (v.percent - old.percent) / v.at.timeIntervalSince(old.at) * left) / 100
+    }
     private let queue = DispatchQueue(label: "touchpet.limit", qos: .utility)
     private var trusted: (path: String, changed: Date)?     // nur auf `queue`
 
@@ -221,7 +231,7 @@ final class PlanLimit {
                 self.busy = false
                 self.failures = !ask || fresh != nil ? 0 : self.failures + 1
                 for v in [saved, fresh] { if let v, v.at > self.value?.at ?? .distantPast { self.value = v.keepingWeek(of: self.value); self.seen.append(v) } }
-                self.seen.removeAll { Date().timeIntervalSince($0.at) > 40 * 60 }
+                self.seen.removeAll { Date().timeIntervalSince($0.at) > 50 * 60 }
                 done()
             }
         }

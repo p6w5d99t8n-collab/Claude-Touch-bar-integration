@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Was das Fenster zeigt und ändert. Gespeichert wird in `Settings`, hier steht nur der Stand für die Anzeige.
 final class SettingsModel: ObservableObject {
-    enum Show { case rock, storm, growth, all, chooser }
+    enum Show { case rock, storm, growth, all, news, chooser }
 
     /// nil = wie der Mac.
     @Published var language = Settings.language { didSet { save(language != oldValue) { Settings.language = language } } }
@@ -86,8 +86,7 @@ final class PreviewStrip: NSView {
             mine.meadow = other.meadow
             mine.count = other.count
         }
-        bar.gauges = b.gauges
-        bar.show(b.content)
+        bar.follow(b)
         tray.big = t.big
         tray.others = t.others
         tray.week = t.week
@@ -260,7 +259,7 @@ struct SettingsPage: View {
     @ObservedObject var m: SettingsModel
     static let width: CGFloat = 780, inner: CGFloat = width - 48
     /// So hoch ist alles auf einmal zu sehen.
-    static let height: CGFloat = 1187
+    static let height: CGFloat = 1200
     private var main: Color { Paint.main(m.ultra) }
     private var say: Texts { Language.text }
 
@@ -293,7 +292,11 @@ struct SettingsPage: View {
                 }
             }
             Strip(view: m.preview).frame(width: PreviewStrip.size.width, height: 30).padding(.horizontal, 16).padding(.vertical, 9).frame(maxWidth: .infinity).box(.black, edge: main, line: 3)
-            Text(say.previewHint).font(.system(size: 11)).foregroundStyle(Paint.soft)
+            HStack(spacing: 12) {
+                Text(say.previewHint).font(.system(size: 11)).foregroundStyle(Paint.soft)
+                Spacer(minLength: 0)
+                Button("▶ " + say.demoNew) { m.onShow?(.news) }.buttonStyle(PixelButton(main: main)).help(say.demoNewHelp).spot("news")
+            }
         }
         .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 10)
         .background(Paint.back).overlay(alignment: .bottom) { Rectangle().fill(Paint.edge).frame(height: 2) }

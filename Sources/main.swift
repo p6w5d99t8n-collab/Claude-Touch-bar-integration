@@ -43,10 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private let contextLog = ContextLog(), spendingLog = SpendingLog()      // ebenso
     private var contextParts: [String: ContextParts] = [:]
     private var share: (id: String, at: Date, value: SpendingLog.Share)?
+    private var emptyUntil: Date?, partyUntil = Date.distantPast    // 5-Stunden-Limit: leer bis, gefeiert bis
     private var partsAt = Date.distantPast, partsFor: String?, sharing = false
     private var growth: Date?                    // Vorführung: Die Wiese wächst von kahl bis voll
     private var storm: Date?                     // Vorführung: Ultracode-Welt mit immer mehr Agents
     private var demo: Int?              // läuft gerade die Vorführung?
+    private var tour: Tour?, tourFrame: Tour.Frame?, tourTimer: Timer?      // Vorführung der Neuerungen
     private var started = Date()
     private var awake = false           // zu sehen, solange die Claude-App läuft
     private var prompted: (id: String, at: Date)?   // hier hast du zuletzt etwas abgeschickt
@@ -108,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         guard awake else { return }
         awake = false
         demo = nil
+        let cut = tour != nil
+        dropTour()
         choosing = false
         tick?.invalidate()
         pending?.invalidate()
@@ -117,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         PrivateTouchBar.setPresence(trayID, false)
         PrivateTouchBar.removeTrayItem(trayItem)
         menuItem.isVisible = false
+        if cut { updateBars(nil, .bereit) }
     }
 
     private func fail(_ why: String) -> Never {
@@ -136,12 +141,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     // MARK: Meldungen von Claude
 
     private func receive(_ event: [String: Any], _ app: String, _ line: HookServer.Line) {
+        let sid = event["session_id"] as? String ?? "", new = store.sessions[sid] == nil
         let ask = store.handle(event, app: app) { line.send($0) }
         if let ask {
             line.onHangUp = { [weak self] in self?.store.hangUp(ask.id); self?.update() }
             line.watch()
         }
-        let sid = event["session_id"] as? String ?? ""
         #if TOUCHPET_LOG
         Self.log("MELDUNG", event["hook_event_name"] as? String ?? "?", [event["tool_name"], sid.prefix(8), event["tool_use_id"], (event["agent_id"] as? String)?.prefix(8), event["notification_type"], (event["prompt"] as? String).map { Classify.isNews($0) ? "neuigkeit" : "von dir" }, (event["background_tasks"] as? [[String: Any]]).map { $0.map { ($0["type"] as? String ?? "?") + ":" + (Classify.behind($0)?.rawValue ?? "-") }.joined(separator: ",") }].map { $0.map { "\($0)" } ?? "" }.joined(separator: "|"))
         #endif
@@ -153,10 +158,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if Classify.asksForUltracode(event["prompt"] as? String ?? "") { rock() }
         case "Stop", "StopFailure":
             flash(sid, seconds: 6)
-            if Settings.asksAfterAnswer { refreshLimit(olderThan: LimitPace.shortest) }
+            // Ging es wegen des Limits nicht weiter, soll die Pause gleich zu sehen sein.
+            let stuck = event["hook_event_name"] as? String == "StopFailure" && store.sessions[sid]?.failure == .limit
+            if Settings.asksAfterAnswer || stuck { refreshLimit(olderThan: stuck ? 30 : LimitPace.shortest) }
         default: break
         }
         if event["agent_id"] == nil { refreshContext(sid) }
+        if event["hook_event_name"] as? String == "SessionStart" ? event["source"] as? String == "resume" : new { refreshSteps(sid) }
         countAgents(sid)
         refreshCompact(sid)
         desk.refresh { [weak self] in self?.update() }
@@ -253,9 +261,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     private func showParts() {
-        guard statusView.page != .pet else { return }
+        guard statusView.page != .pet, tour == nil else { return }
         statusView.slices = Slice.context(used: shown?.contextUsed, size: shown?.contextSize, compact: shown?.compactAt, parts: shown.flatMap { contextParts[$0.id] })
-        statusView.limitParts = Gauge.limitParts(limit.value, share?.id == shown?.id ? share?.value : nil, now: Date(), every: limitEvery)
+        statusView.limitParts = Gauge.limitParts(limit.value, share?.id == shown?.id ? share?.value : nil, now: Date(), every: limitEvery, ahead: limit.ahead)
+    }
+
+    /// Die Auswahl der Chats. `fresh`: gerade geöffnet; danach bleibt die Reihenfolge, wie sie ist.
+    private func showChats(fresh: Bool) {
+        guard statusView.page == .chats else { return }
+        let all = Chat.list(store.sessions, desk.sessions, here: shown?.id, now: Date())
+        statusView.chats = fresh ? all : Chat.keepOrder(statusView.chats, all)
+    }
+
+    /// Ein Chat, der schon lief, bevor es diese App gab: Seine Liste steht im Protokoll.
+    private func refreshSteps(_ sid: String) {
+        guard let known = store.sessions[sid]?.transcript else { return }
+        reading.async { [weak self] in
+            guard let path = known.isEmpty ? Transcript.find(sid) : Transcript.checked(known) else { return }
+            let steps = Steps.read(path)
+            DispatchQueue.main.async { if !steps.isEmpty { self?.store.setSteps(sid, steps); self?.update() } }
+        }
     }
 
     private func flash(_ sid: String, seconds: Double) {
@@ -281,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         guard store.sessions[id] == nil else { return }
         store.adopt(id, cwd: d.folder)
         refreshContext(id, last: true)
+        refreshSteps(id)
         countAgents(id)
     }
 
@@ -290,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         pending?.invalidate()
         pending = nil
         guard awake else { return }
+        if !store.asks.isEmpty { dropTour() }      // Claude braucht dich, das geht vor
         let front = viewed
         adoptViewed(front)
         let next = store.focus(viewed: front, hidden: hidden, focused: focusDate)
@@ -300,6 +327,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             let last = max(started, store.lastGoodbye)
             kind = now.timeIntervalSince(last) < 4 ? (store.lastGoodbye > started ? .tschuess : .hallo) : Leisure.reaction(since: last, now: now)
         }
+        // Ist das 5-Stunden-Limit leer, macht das Tier Pause. Arbeitet Claude in irgendeinem Chat trotzdem weiter oder ist gerade fertig, bleibt alles wie sonst.
+        let busy = store.busyCount > 0 || next?.activity == .done
+        if let e = emptyUntil, now >= e {
+            emptyUntil = nil
+            // Nach dem Aufwachen des Macs kann das lange her sein.
+            if now.timeIntervalSince(e) < 600 { partyUntil = now.addingTimeInterval(BarView.partyTime) }
+        }
+        if let v = limit.value, let r = v.resets, r > now { emptyUntil = v.percent >= 100 ? r : nil }
+        let empty = busy ? nil : emptyUntil
+        if empty != nil { kind = .schlaeft }
+        if now < partyUntil { kind = .tanzt }
         if now.timeIntervalSince(tickled) < 1.7 { kind = .gekitzelt }
         if now < rockUntil, store.asks.isEmpty { kind = .rockt }
 
@@ -314,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if let n = next, n.activity == .thinking, n.kind == .tippt, kind != .tippt { again = min(again, max(0.05, 0.5 - now.timeIntervalSince(n.since))) }
         if let start = next?.momentStart, start > now { again = min(again, start.timeIntervalSince(now)) }
         if let end = next?.momentEnd, end > now { again = min(again, end.timeIntervalSince(now)) }
-        for d in [rockUntil, openUntil] where d > now { again = min(again, d.timeIntervalSince(now)) }
+        for d in [rockUntil, openUntil, partyUntil, emptyUntil ?? .distantPast] where d > now { again = min(again, d.timeIntervalSince(now)) }
         if storm != nil || growth != nil { again = min(again, 0.4) }
         if kind == .gekitzelt { again = min(again, 1.7 - now.timeIntervalSince(tickled)) }
         if [.hallo, .tschuess].contains(kind) { again = min(again, 1) }
@@ -332,7 +370,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         shownKind = kind
         shownFromTool = fromTool
         settle()
-        guard demo == nil else { return }
+        guard demo == nil, tour == nil else { return }
+        statusView.pause = empty
+        statusView.party = now < partyUntil ? statusView.party ?? CACurrentMediaTime() : nil
         let active = next.map { [.thinking, .tool, .waiting].contains($0.activity) } ?? false
         #if TOUCHPET_LOG
         let crowd = "\(next?.agentsRunning ?? 0)|\(next?.delegating ?? false)|\(next?.id.prefix(8) ?? "-")"
@@ -372,12 +412,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         refreshParts(now: s?.id != partsFor)
         partsFor = s?.id
         showParts()
+        showChats(fresh: false)
+        statusView.askWaits = !hidden.isEmpty
+        statusView.steps = s.map { [.thinking, .tool, .waiting, .done].contains($0.activity) ? $0.steps.visible : [] } ?? []
         statusView.show(.status(s ?? quiet, kind, project: s.map(desk.project) ?? "Claude"))
         showPage()
     }
 
     private func gauges(_ s: Session?) -> [Gauge] {
-        [.context(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt), .limit(limit.value, now: Date(), every: limitEvery)]
+        [.context(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt), .limit(limit.value, now: Date(), every: limitEvery, ahead: limit.ahead)]
     }
 
     /// Vorführung: 4 Sekunden Ruhe, dann in 14 Sekunden hoch auf 14 Agents, 6 Sekunden Sturm, danach beruhigt es sich.
@@ -425,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         askView.rebuild()
         page.translate()
         // Während einer Vorführung und bei geschlossener Claude-App füllt sonst niemand die Anzeigen neu.
-        if !statusView.gauges.isEmpty { statusView.gauges = gauges(shown) }
+        if tour == nil, !statusView.gauges.isEmpty { statusView.gauges = gauges(shown) }
         showParts()
         setIcon()
         showPage()
@@ -442,6 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     @objc private func startDemo() {
         demo = 0
         choosing = false
+        statusView.page = .pet
         settle()
         stepDemo()
     }
@@ -452,6 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let r = Reaction.allCases[i]
         tray.count = 2; statusView.count = 2; tray.others = 0; tray.inside = .animal
         tray.setReaction(r)
+        statusView.pause = nil
+        statusView.party = nil
         statusView.show(.demo(r))
         showPage()
         demo = i + 1
@@ -461,7 +507,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func stopDemo() {
         guard demo != nil else { return }
         demo = nil
-        update()
+        endShow()
+    }
+
+    /// Nach einer Vorführung ist alles wie vorher. Läuft Claude gar nicht, geht die Leiste wieder zu.
+    private func endShow() {
+        if awake { update(); return }
+        if open != .none { present(.none) }
+        updateBars(nil, .bereit)        // auch die Vorschau in den Einstellungen
+    }
+
+    /// Führt langsam vor, was neu ist.
+    private func startTour() {
+        demo = nil
+        choosing = false
+        statusView.page = .pet
+        tour = Tour()
+        tourFrame = nil
+        tray.inside = .week
+        statusView.onSkip = { [weak self] in self?.tour?.skip(at: Date()); self?.stepTour() }
+        let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.stepTour() }
+        RunLoop.main.add(t, forMode: .common)
+        tourTimer = t
+        settle()
+        stepTour()
+    }
+
+    private func stepTour() {
+        guard let f = tour?.frame(at: Date()), open == .status, store.asks.isEmpty else { stopTour(); return }
+        Tour.show(f, on: statusView, after: tourFrame)
+        tourFrame = f
+        tray.ultracode = f.ultracode
+        if page.isOpen { page.model.preview.mirror(statusView, tray) }
+    }
+
+    private func stopTour() {
+        guard tour != nil else { return }
+        dropTour()
+        endShow()
+    }
+
+    /// Nur aufräumen. Was danach zu sehen ist, entscheidet, wer das hier aufruft.
+    private func dropTour() {
+        tourTimer?.invalidate()
+        tourTimer = nil
+        guard tour != nil else { return }
+        tour = nil
+        tourFrame = nil
+        statusView.onSkip = nil
+        statusView.page = .pet
+        statusView.pause = nil
+        statusView.party = nil
     }
 
     private var nextAsk: Ask? { store.asks.first { !hidden.contains($0.id) } }
@@ -470,7 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private var wanted: Open {
         if nextAsk != nil { return .ask }
         if choosing { return .chooser }
-        return Settings.expanded || demo != nil || Date() < openUntil ? .status : .none
+        return Settings.expanded || demo != nil || tour != nil || Date() < openUntil ? .status : .none
     }
 
     /// Öffnet, wechselt oder schließt die Leiste, falls nötig.
@@ -505,6 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let before = open
         hidden = []
         if store.asks.isEmpty { tickled = Date() }
+        dropTour()
         statusView.page = .pet
         Settings.expanded = true
         update()
@@ -524,6 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// ✕ neben der großen Leiste: klein, bis du das Tier wieder antippst.
     @objc private func makeSmall() {
         if demo != nil { stopDemo(); return }
+        if tour != nil { stopTour(); return }
         Settings.expanded = false
         openUntil = .distantPast
         rockUntil = .distantPast
@@ -551,10 +649,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self.update()
         }
         statusView.onPage = { [weak self] in
-            guard let self else { return }
+            guard let self, self.tour == nil else { return }
             if self.statusView.page == .limit { self.refreshLimit(olderThan: LimitPace.shortest) }
             self.showParts()
+            self.showChats(fresh: true)
             self.refreshParts(now: true)
+            self.showPage()
+        }
+        statusView.onChat = { [weak self] id in
+            guard let self, let c = self.statusView.chats.first(where: { $0.id == id }) else { return }
+            self.desk.open(self.store.sessions[c.session] ?? Session(id: c.session, since: Date(), updated: Date()))
         }
         chooserView.onClose = { [weak self] in self?.choosing = false; self?.update() }
         chooserView.onPick = { [weak self] l in Settings.look = l; self?.applyLook() }
@@ -679,11 +783,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
         page.model.onRefresh = { [weak self] in self?.refreshLimit(olderThan: 0, now: true) }
         page.model.onShow = { [weak self] what in
+            self?.stopTour()       // erst wieder die echten Werte, dann die nächste Vorführung
             switch what {
             case .rock: self?.rock()
             case .storm: self?.playStorm()
             case .growth: self?.playGrowth()
             case .all: self?.startDemo()
+            case .news: self?.startTour()
             case .chooser: self?.openChooser()
             }
         }

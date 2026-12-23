@@ -98,7 +98,7 @@ struct English: Texts {
         case .malt: return "still designing in the background"
         case .daten: return "crunching data in the background"
         case .kopiert: return "copying in the background"
-        case .geduldig: return "waiting on something in the background"
+        case .geduldig: return "waiting for background work"
         case .delegiert: return words(r).long
         default: return "still working in the background"
         }
@@ -131,6 +131,8 @@ struct English: Texts {
     /// Mit AM und PM ist nur noch Platz für das kurze "til".
     func until(_ clock: String) -> String { (Language.twelveHours ? " · til " : " · until ") + clock }
     func until(day: String) -> String { " · until " + day }
+    let limitEmpty = "Limit reached", goesOn = "Back to work!", limitFree = "the limit has reset"
+    func pause(_ clock: String) -> String { "taking a break until " + clock }
     let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], shortDays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
     let weekPixels = "WEEK", leftPixels = "LEFT", untilPixels = "TIL"
 
@@ -187,6 +189,19 @@ struct English: Texts {
     let language = "Language", likeTheMac = "SAME AS MAC"
     let demo = "Demo", demoAll = "ALL"
     let demoRockHelp = "The guitar animation", demoAgentsHelp = "The Ultracode world with 0 to 14 agents", demoAllHelp = "All reactions, one after another"
+    let demoNew = "NEW", demoNewHelp = "The new features, slowly one after another, a good two minutes"
+    let tourChats = ["Weather station", "Sort recipes", "Plan a trip", "Website", "Tidy up photos"]
+    func tour(_ s: Tour.Stop) -> (title: String, text: String) {
+        switch s {
+        case .start: return ("What’s new", "plays slowly, tap to skip ahead")
+        case .steps: return ("Steps beside the pet", "green is done, orange is in progress, grey is still open")
+        case .limit: return ("Limit forecast", "outline: how far you will get, filled red: it won’t be enough")
+        case .chats: return ("All chats", "they appear when you tap the title")
+        case .back: return ("Back by itself", "after 15 seconds, the edge of the arrow runs down")
+        case .empty: return ("Limit used up", "a break with a clock, then it goes on")
+        case .end: return ("That’s all", "everything is back to normal now")
+        }
+    }
     let pickOnTouchBar = "Choose on the Touch Bar"
     let costumes = "Seasonal costumes", costumesInfo = "Santa hat, pumpkin, sunglasses and party hat"
     let letItGrow = "Let it grow", worldInfo = "With Ultracode on, you always see the purple world."
