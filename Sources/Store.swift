@@ -32,6 +32,7 @@ struct Session {
     var steps = Steps()
     var answering = false     // der letzte Schritt vor der Antwort an dich ist getan
     var behind: [Reaction] = [], behindSince = Date.distantPast     // was nach der Antwort im Hintergrund weiterläuft
+    var tally = Tally()       // was seit deiner letzten Nachricht zusammengekommen ist
 
     struct Running { var kind: Reaction, tool: String, file: String, at: Date }
 
@@ -173,6 +174,7 @@ final class Store {
     private(set) var sessions: [String: Session] = [:]
     private(set) var asks: [Ask] = []
     private(set) var lastGoodbye = Date.distantPast
+    private(set) var servers: [Server] = []
     var now: () -> Date = { Date() }
 
     /// Verarbeitet eine Hook-Meldung. Gibt die neue Anfrage zurück, falls Claude etwas wissen will.
@@ -224,7 +226,11 @@ final class Store {
         if let tasks = e["background_tasks"] as? [[String: Any]] {
             s.behind = tasks.compactMap(Classify.behind)
             s.behindSince = t
+            let running = tasks.filter(Classify.isServer).compactMap { $0["id"] as? String }
+            servers.removeAll { $0.session == sid && $0.port == nil && !running.contains($0.id) }
+            for id in running { note(id, sid, s.cwd) }
         }
+        if event == "PostToolUse" { watchServers(tool, input, e["tool_response"], sid, s.cwd) }
         // Auch wer seinen Start nicht gemeldet hat, ist da, sobald er etwas tut.
         if let agent, event == "PreToolUse", s.helpers[agent] == nil { s.helpers[agent] = t }
 
@@ -236,6 +242,7 @@ final class Store {
         case "UserPromptSubmit" where Classify.isNews(e["prompt"] as? String ?? ""):
             // Etwas im Hintergrund ist fertig. Claude macht von selbst weiter, und die Uhr läuft weiter.
             s.running = [:]; s.answering = false
+            if s.workStart == nil { s.tally = Tally() }     // die vorige Antwort ist abgeschlossen
             set(.thinking)
             s.since = t
             moment(.klingelt, 1.7)
@@ -245,6 +252,7 @@ final class Store {
             // Schreibst du mitten in der Arbeit dazwischen, geht die Liste weiter.
             if [.idle, .done, .failed].contains(s.activity) { s.steps.newTask() }
             s.workStart = t
+            s.tally = Tally()
             s.running = [:]
             set(.thinking)
             s.since = t
@@ -274,6 +282,8 @@ final class Store {
         case "PostToolUse", "PostToolUseFailure":
             drop { $0.session == sid && $0.tool == tool && Self.same($0, input) }
             let known = s.running.removeValue(forKey: key) != nil
+            // Auch was Helfer ändern, gehört zur Antwort.
+            if event == "PostToolUse" { s.tally.add(tool, input, e["tool_response"], cwd: e["cwd"] as? String ?? s.cwd) } else { s.tally.failed(input, e["error"] as? String ?? "") }
             if event == "PostToolUse", agent == nil { s.steps.apply(tool, input, answer: e["tool_response"]) }
             if event == "PostToolUseFailure", agent == nil, e["is_interrupt"] as? Bool != true,
                !Classify.foundNothing(input["command"] as? String ?? "", e["error"] as? String ?? "") { moment(.hoppla, 2.6) }
@@ -330,6 +340,7 @@ final class Store {
         case "SessionEnd":
             drop { $0.session == sid }
             sessions[sid] = nil
+            servers.removeAll { $0.session == sid && $0.port == nil }
             lastGoodbye = t
             reply(nil)
             return nil
@@ -339,6 +350,31 @@ final class Store {
         if new == nil { reply(nil) }
         return new
     }
+
+    // MARK: Server
+
+    private func note(_ id: String, _ sid: String, _ cwd: String, port: Int? = nil) {
+        // Auf jedem Port läuft nur einer: Der neue löst den alten ab.
+        if let port { servers.removeAll { $0.port == port && $0.id != id } }
+        if !servers.contains(where: { $0.id == id }) { servers.append(Server(id: id, session: sid, cwd: cwd, since: now(), port: port)) }
+    }
+
+    private func watchServers(_ tool: String, _ input: [String: Any], _ answer: Any?, _ sid: String, _ cwd: String) {
+        if tool == "Bash", let id = (answer as? [String: Any])?["backgroundTaskId"] as? String {
+            if Classify.isServer(["type": "shell", "command": input["command"] ?? "", "description": input["description"] ?? ""]) { note(id, sid, cwd) }
+        } else if tool.hasSuffix("__preview_start"), let p = Server.preview(answer) {
+            note(p.id, sid, cwd, port: p.port)
+        } else if ["TaskStop", "KillShell"].contains(tool) || tool.hasSuffix("__preview_stop") {
+            let gone = ["task_id", "shell_id", "serverId"].compactMap { input[$0] as? String }
+            servers.removeAll { gone.contains($0.id) }
+        }
+    }
+
+    /// Vergisst Server, die es nicht mehr gibt. Gerade gestartete dürfen sich noch einrichten.
+    func checkServers(_ listens: (Int) -> Bool = Server.listens) {
+        servers.removeAll { s in s.port.map { now().timeIntervalSince(s.since) > 60 && !listens($0) } ?? false }
+    }
+    func forgetServers() { servers = [] }
 
     private static func same(_ a: Ask, _ input: [String: Any]) -> Bool {
         // Bei Fragen stehen im Ergebnis zusätzlich die Antworten: nur die Fragen vergleichen.
@@ -414,7 +450,7 @@ final class Store {
         let t = now()
         for (id, s) in sessions {
             let age = t.timeIntervalSince(s.updated)
-            if age > 12 * 3600 { sessions[id] = nil; continue }
+            if age > 12 * 3600 { sessions[id] = nil; servers.removeAll { $0.session == id && $0.port == nil }; continue }
             let limit: Double = s.activity == .tool ? 2 * 3600 : 30 * 60
             if [.thinking, .tool].contains(s.activity) ? age > limit : [.done, .failed].contains(s.activity) && age > 15 * 60 { rest(id) }
         }

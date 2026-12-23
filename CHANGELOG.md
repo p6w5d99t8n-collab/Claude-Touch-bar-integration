@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5 (24 December 2026)
+
+- Four new backgrounds: winter, underwater, space and the city at night. Like the meadow, they fill up as the context does.
+- In plan mode a blueprint lies behind the pet.
+- After an answer that took 20 seconds or more, a card shows for a few seconds what came out of it: files, lines, tests and how much of the 5-hour limit it used.
+- Tapping the small weekly window shows a bar for each day of the week. The bars are an estimate from the logs on this Mac.
+- A server that Claude started more than an hour ago is mentioned next to the text once Claude is done.
+- A soft sound plays when Claude needs you and you are in another app. You can turn it off in the settings.
+- The "NEW" button in the settings now plays these features.
+
 ## 1.4 (23 December 2026)
 
 - A column next to the pet shows the steps of Claude's to-do list.

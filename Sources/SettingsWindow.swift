@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Was das Fenster zeigt und ändert. Gespeichert wird in `Settings`, hier steht nur der Stand für die Anzeige.
 final class SettingsModel: ObservableObject {
-    enum Show { case rock, storm, growth, all, news, chooser }
+    enum Show { case rock, storm, growth, all, news, chooser, sound }
 
     /// nil = wie der Mac.
     @Published var language = Settings.language { didSet { save(language != oldValue) { Settings.language = language } } }
@@ -15,6 +15,7 @@ final class SettingsModel: ObservableObject {
     @Published var expanded = Settings.expanded { didSet { save(expanded != oldValue) { Settings.expanded = expanded } } }
     @Published var big = Settings.big { didSet { save(big != oldValue) { Settings.big = big } } }
     @Published var flashes = Settings.flashes { didSet { save(flashes != oldValue) { Settings.flashes = flashes } } }
+    @Published var sounds = Settings.sounds { didSet { save(sounds != oldValue) { Settings.sounds = sounds } } }
     @Published var pace = Settings.limitPace { didSet { save(pace != oldValue) { Settings.limitPace = pace } } }
     @Published var afterAnswer = Settings.asksAfterAnswer { didSet { save(afterAnswer != oldValue) { Settings.asksAfterAnswer = afterAnswer } } }
 
@@ -50,7 +51,7 @@ final class SettingsModel: ObservableObject {
         func set<T: Equatable>(_ path: ReferenceWritableKeyPath<SettingsModel, T>, _ v: T) { if self[keyPath: path] != v { self[keyPath: path] = v } }
         set(\.language, Settings.language)
         set(\.look, Settings.look); set(\.world, Settings.world); set(\.weekArt, Settings.weekArt); set(\.costumes, Settings.costumes); set(\.expanded, Settings.expanded)
-        set(\.big, Settings.big); set(\.flashes, Settings.flashes); set(\.pace, Settings.limitPace); set(\.afterAnswer, Settings.asksAfterAnswer)
+        set(\.big, Settings.big); set(\.flashes, Settings.flashes); set(\.sounds, Settings.sounds); set(\.pace, Settings.limitPace); set(\.afterAnswer, Settings.asksAfterAnswer)
     }
 
     func show(five: Gauge, week: Week, note: String, busy: Bool, ultra: Bool) {
@@ -83,7 +84,10 @@ final class PreviewStrip: NSView {
             mine.outfit = other.outfit
             mine.ultracode = other.ultracode
             mine.agents = other.agents
-            mine.meadow = other.meadow
+            mine.filled = other.filled
+            mine.world = other.world
+            mine.plans = other.plans
+            mine.startEmpty(with: other)
             mine.count = other.count
         }
         bar.follow(b)
@@ -259,7 +263,7 @@ struct SettingsPage: View {
     @ObservedObject var m: SettingsModel
     static let width: CGFloat = 780, inner: CGFloat = width - 48
     /// So hoch ist alles auf einmal zu sehen.
-    static let height: CGFloat = 1200
+    static let height: CGFloat = 1320
     private var main: Color { Paint.main(m.ultra) }
     private var say: Texts { Language.text }
 
@@ -331,19 +335,20 @@ struct SettingsPage: View {
             section(say.worldHead) {
                 Button("▶ " + say.letItGrow) { m.onShow?(.growth) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(main)
             } content: {
-                HStack(spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed((Self.inner - 24) / 3), spacing: 12), count: 3), spacing: 10) {
                     ForEach(World.allCases, id: \.self) { k in
-                        Tile(id: "world.\(k)", name: say.name(k), chosen: k == m.world, main: main, size: CGSize(width: (Self.inner - 12) / 2, height: 46), pick: { m.world = k }, hover: { m.hoverWorld = $0 ? k : m.hoverWorld == k ? nil : m.hoverWorld }) {
+                        Tile(id: "world.\(k)", name: say.name(k), chosen: k == m.world, main: main, size: CGSize(width: (Self.inner - 24) / 3, height: 46), pick: { m.world = k }, hover: { m.hoverWorld = $0 ? k : m.hoverWorld == k ? nil : m.hoverWorld }) {
                             Canvas { g, s in g.withCGContext { c in
-                                let b = CGRect(origin: .zero, size: s), lawn = Lawn(part: 0.75, clock: 3), home = CGRect(x: 24, y: 0, width: s.height * 1.8, height: s.height)
-                                if k == .wiese { Meadow.draw(c, b, lawn, look: m.look) }
-                                Mascot.draw(c, bounds: home, .bereit, t: 0, outfit: Outfit(look: m.look, rim: k == .wiese ? 1 : 0))
-                                if k == .wiese { Meadow.front(c, home, lawn, look: m.look) }
+                                let b = CGRect(origin: .zero, size: s), growth = Growth(part: 0.75, clock: 3), home = CGRect(x: 24, y: 0, width: s.height * 1.8, height: s.height)
+                                // Ganz rechts ist Platz für das, was in einer Welt nur einmal vorkommt.
+                                Scenery.draw(k, c, b, growth, look: m.look, home: home, calm: [-1...1])
+                                Mascot.draw(c, bounds: home, .bereit, t: 0, outfit: Outfit(look: m.look, rim: k == .schwarz ? 0 : 1))
+                                Scenery.front(k, c, home, growth, look: m.look)
                             } }.padding(4)
                         }
                     }
                 }
-                Text(say.worldInfo).font(.system(size: 11)).foregroundStyle(Paint.soft)
+                Text(say.worldInfo).font(.system(size: 11)).foregroundStyle(Paint.soft).fixedSize(horizontal: false, vertical: true)
             }
             section(say.limitHead) { EmptyView() } content: {
                 card {
@@ -386,6 +391,11 @@ struct SettingsPage: View {
                     row(say.withoutWord, nil, $m.big)
                     line
                     row(say.flashes, say.flashesInfo, $m.flashes)
+                    line
+                    // Links neben dem Schalter, damit alle Schalter untereinander stehen.
+                    row(say.sound, say.soundInfo, $m.sounds).spot("sounds").overlay(alignment: .trailing) {
+                        Button("▶ " + say.listen) { m.onShow?(.sound) }.buttonStyle(PixelButton(main: main)).padding(.trailing, 74).spot("listen")
+                    }
                 }
             }
         }
@@ -449,7 +459,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         w.contentView = host
         w.setContentSize(NSSize(width: SettingsPage.width, height: height))
         w.contentMinSize = NSSize(width: SettingsPage.width, height: 420)
-        w.contentMaxSize = NSSize(width: SettingsPage.width, height: 1300)
+        w.contentMaxSize = NSSize(width: SettingsPage.width, height: 1400)
         return w
     }
 

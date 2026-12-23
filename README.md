@@ -28,9 +28,13 @@ Tap a gauge to see what is behind it. For the context that is one long bar with 
 
 ![What you see after tapping the context and the limit](docs/images/breakdown.png)
 
-The pet stands in a meadow, and the grass grows with the context. A new chat is bare ground. Flowers and butterflies turn up along the way, and by the time the chat gets compacted the meadow is in full bloom. Then it starts again from nothing. If that's too much for you, the background can also be plain black.
+The pet stands in a meadow, and the grass grows with the context. A new chat is bare ground. Flowers and butterflies turn up along the way, and by the time the chat gets compacted the meadow is in full bloom. Then it starts again from nothing.
 
 ![The meadow at four different context sizes](docs/images/meadow.png)
+
+If you don't like grass, there are four other places: snow, the sea, space and a city at night. They fill up the same way, with deeper snow, more fish, more stars or more lit windows. The background can also be plain black. While Claude is in plan mode, you see a blueprint instead.
+
+![Winter, underwater, space, the city at night and the blueprint](docs/images/backgrounds.png)
 
 Turn on Ultracode and the pet grabs a guitar. While it's on, the background is purple, and it gets wilder the more agents are running.
 
@@ -40,7 +44,21 @@ The little window beside the brightness and volume buttons shows them running. A
 
 ![Seven ways to draw the weekly limit](docs/images/weekly-limit.png)
 
+Tap that picture to see your week, with one bar for each day.
+
+![One bar for each day of the week](docs/images/week.png)
+
 The ✕ closes the wide bar. The pet then moves into the little window until you tap it.
+
+## When Claude is done
+
+If an answer took 20 seconds or longer, you see for a few seconds what came out of it: how many files and lines changed, how the last test run went and how much of the 5-hour limit it used. Whatever the app doesn't know is left out.
+
+If a server that Claude started has been running for more than an hour, the bar mentions it while Claude is idle.
+
+![The card after an answer, and a server that is still running](docs/images/done.png)
+
+When Claude needs you and you are in another app, there is a soft sound. You can turn it off in the settings.
 
 ## Switching chats
 
@@ -95,11 +113,13 @@ That part is guesswork. I had 300 real steps rated automatically and compared th
 
 The size of the context is read from the end of the chat's transcript. The app takes the token counts from there, and the state of Claude's to-do list if the chat was already running when the app started. It keeps none of the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, every 2 to 15 minutes depending on how fast you are using them up. You can change that or switch it off. It also reads the last values the desktop app has saved.
 
-The parts of the context are worked out from the length of what Claude Code notes in the transcript at the start of a chat. I compared one long chat with what the desktop app shows, and each part was within one percent. The parts of the limit are only an estimate. Anthropic publishes the total and nothing else, so the app weighs every answer in the transcripts by the list price of its model and splits the total accordingly. Whatever you use on your phone or on another computer is not in there.
+The parts of the context are worked out from the length of what Claude Code notes in the transcript at the start of a chat. I compared one long chat with what the desktop app shows, and each part was within one percent. The parts of the limit are only an estimate. Anthropic publishes the total and nothing else, so the app weighs every answer in the transcripts by the list price of its model and splits the total accordingly. Whatever you use on your phone or on another computer is not in there. The bars for the days of the week are worked out the same way.
+
+For the card after an answer the app counts along while Claude works. It remembers the paths of the changed files and a few numbers, not what is in them. Files that were changed by a shell command are sometimes missing. The test results are read from the output of the usual test programs, such as pytest, Jest, Cargo or XCTest.
 
 The outline on the limit gauge assumes that you keep using Claude like in the last 40 minutes. I tried that on 86 past 5-hour windows, with the percentages estimated from the transcripts. When there was no red, the limit did last about nine times out of ten. When there was red, it ran out only about four times out of ten. So take red as a hint to slow down.
 
-The app has no network code of its own and doesn't use or store your login.
+The app itself never connects to the internet and doesn't use or store your login. To find out whether a preview server is still running, it only checks if the port on your Mac is taken.
 
 Only Claude Code reports what it's doing, so this works for the Code tab and not for normal chats. Sessions in a terminal go through the same hooks, but the bar is only visible while the desktop app is open, and I haven't really used it any other way.
 

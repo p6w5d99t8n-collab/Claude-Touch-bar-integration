@@ -132,6 +132,12 @@ struct English: Texts {
     func until(_ clock: String) -> String { (Language.twelveHours ? " · til " : " · until ") + clock }
     func until(day: String) -> String { " · until " + day }
     let limitEmpty = "Limit reached", goesOn = "Back to work!", limitFree = "the limit has reset"
+    func doneAfter(_ duration: String) -> String { "Done in " + duration }
+    let files = "Files", lines = "Lines", tests = "Tests", limitWord = "Limit"
+    let thisWeek = "this week", busiestDay = "busiest day", startsOver = "resets"
+    let serverRuns = "Server running"
+    func since(hours: Int) -> String { "for \(hours) h" }
+    func server(hours: Int) -> String { "server for \(hours) h" }
     func pause(_ clock: String) -> String { "taking a break until " + clock }
     let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], shortDays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
     let weekPixels = "WEEK", leftPixels = "LEFT", untilPixels = "TIL"
@@ -152,7 +158,11 @@ struct English: Texts {
     func name(_ w: World) -> String {
         switch w {
         case .schwarz: return "Black"
-        case .wiese: return "Meadow, grows with the context"
+        case .wiese: return "Meadow"
+        case .winter: return "Winter"
+        case .wasser: return "Underwater"
+        case .weltraum: return "Space"
+        case .stadt: return "City at night"
         }
     }
     func name(_ a: WeekArt) -> String {
@@ -194,17 +204,18 @@ struct English: Texts {
     func tour(_ s: Tour.Stop) -> (title: String, text: String) {
         switch s {
         case .start: return ("What’s new", "plays slowly, tap to skip ahead")
-        case .steps: return ("Steps beside the pet", "green is done, orange is in progress, grey is still open")
-        case .limit: return ("Limit forecast", "outline: how far you will get, filled red: it won’t be enough")
-        case .chats: return ("All chats", "they appear when you tap the title")
-        case .back: return ("Back by itself", "after 15 seconds, the edge of the arrow runs down")
-        case .empty: return ("Limit used up", "a break with a clock, then it goes on")
+        case .worlds: return ("Four new backgrounds", "they fill up as the context does")
+        case .plan: return ("Blueprint", "sits behind the pet in plan mode")
+        case .done: return ("After a longer answer", "for a few seconds: what came out of it")
+        case .week: return ("Your week at a glance", "appears when you tap the small window on the right")
+        case .server: return ("Forgotten servers", "appear once they have been running for over an hour")
+        case .sound: return ("Soft sound", "when Claude needs you and you are elsewhere")
         case .end: return ("That’s all", "everything is back to normal now")
         }
     }
     let pickOnTouchBar = "Choose on the Touch Bar"
     let costumes = "Seasonal costumes", costumesInfo = "Santa hat, pumpkin, sunglasses and party hat"
-    let letItGrow = "Let it grow", worldInfo = "With Ultracode on, you always see the purple world."
+    let letItGrow = "Fill it up", worldInfo = "Every world fills up with the context. With Ultracode on you always see the purple world, in plan mode a blueprint."
     let fiveHoursLong = "5 hours", week = "Week"
     let howOften = "How often to check", now = "CHECK NOW", asking = "CHECKING…"
     let afterAnswer = "Also check after every answer", afterAnswerInfo = "No more than once every 2 minutes"
@@ -212,6 +223,7 @@ struct English: Texts {
     let alwaysBig = "Always show the large bar", alwaysBigInfo = "The ✕ to its left makes it small, and a tap makes it large again"
     let withoutWord = "No word under the small pet, so it can be bigger"
     let flashes = "Briefly show the large bar when an answer starts and ends", flashesInfo = "Applies while the bar is small"
+    let sound = "Soft sound when Claude needs you", soundInfo = "Only while you are in another app", listen = "LISTEN"
 
     func asked(_ clock: String) -> String { "Last updated at " + clock }
     let neverAsked = "No value yet"

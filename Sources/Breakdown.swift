@@ -163,13 +163,32 @@ final class SpendingLog {
 
     private struct Answer { var at: Date; var cost: Double; var side: Bool }
     private struct File { var offset: UInt64 = 0; var answers: [String: Answer] = [:] }
+    private var oldest = Date.distantPast
     private var files: [String: File] = [:]
     private let root: String
     init(root: String = Transcript.root) { self.root = (root as NSString).standardizingPath }
 
     /// `chats`: alle Sitzungen, die zum gezeigten Chat gehören.
     func share(_ chats: Set<String>, from: Date, to: Date) -> Share {
-        var out = Share(), seen: Set<String> = []
+        var out = Share()
+        each(from: from, to: to) { a, session, agent in
+            if !chats.contains(session) { out.others += a.cost } else if agent || a.side { out.agents += a.cost } else { out.chat += a.cost }
+        }
+        return out
+    }
+
+    /// Was zwischen je zwei Grenzen verbraucht wurde, egal in welchem Chat.
+    func split(at edges: [Date]) -> [Double] {
+        var out = [Double](repeating: 0, count: edges.count - 1)
+        each(from: edges[0], to: edges.last!) { a, _, _ in if let i = edges.lastIndex(where: { $0 <= a.at }), i < out.count { out[i] += a.cost } }
+        return out
+    }
+
+    private func each(from: Date, to: Date, _ body: (Answer, _ session: String, _ agent: Bool) -> Void) {
+        var seen: Set<String> = []
+        // Was älter ist, wurde beim letzten Mal übersprungen. Wird es doch gebraucht, geht es von vorn los.
+        if from < oldest { files = [:] }
+        oldest = from
         let since = String(Self.clock.string(from: from).prefix(19))
         for f in recent(since: from) {
             var file = files[f.path] ?? File()
@@ -181,11 +200,8 @@ final class SpendingLog {
             file.answers = file.answers.filter { $0.value.at >= from }
             files[f.path] = file
             // Ein abgezweigter Chat beginnt mit einer Kopie des alten: Jede Antwort zählt nur einmal, und zwar in der älteren Datei.
-            for (id, a) in file.answers where a.at <= to && seen.insert(id).inserted {
-                if !chats.contains(f.session) { out.others += a.cost } else if f.agent || a.side { out.agents += a.cost } else { out.chat += a.cost }
-            }
+            for (id, a) in file.answers where a.at <= to && seen.insert(id).inserted { body(a, f.session, f.agent) }
         }
-        return out
     }
 
     /// Alle Protokolle, in die seit `since` geschrieben wurde, die ältesten zuerst. Agents haben eigene Dateien neben dem ihres Chats.

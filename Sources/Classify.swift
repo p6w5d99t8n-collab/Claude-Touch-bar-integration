@@ -428,18 +428,28 @@ enum Classify {
 
     /// Was laut Claude Code nach der Antwort noch im Hintergrund läuft. nil für Dinge, die gar nicht fertig werden sollen, etwa ein Server.
     static func behind(_ task: [String: Any]) -> Reaction? {
-        if let s = task["status"] as? String, ["completed", "failed", "killed", "stopped", "cancelled"].contains(s) { return nil }
+        if ended(task) { return nil }
         switch task["type"] as? String ?? "" {
         case "shell":
             let c = task["command"] as? String ?? ""
-            if c.range(of: #"\btail (-\S+ )*-[a-zA-Z]*[fF]|--watch\b|\bhttp\.server\b"#, options: .regularExpression) != nil { return nil }
-            let r = command(c, about: task["description"] as? String ?? "")
-            return r == .startet ? nil : r
+            if isServer(task) || c.range(of: #"\btail (-\S+ )*-[a-zA-Z]*[fF]|--watch\b"#, options: .regularExpression) != nil { return nil }
+            return command(c, about: task["description"] as? String ?? "")
         case "subagent", "workflow", "teammate", "cloud session": return .delegiert
         case "monitor": return .geduldig
         default: return .werkzeug
         }
     }
+
+    /// Ein Server, der gerade im Hintergrund läuft.
+    static func isServer(_ task: [String: Any]) -> Bool {
+        guard task["type"] as? String == "shell", !ended(task) else { return false }
+        let c = task["command"] as? String ?? ""
+        func has(_ p: String) -> Bool { c.range(of: p, options: .regularExpression) != nil }
+        if has(#"\bhttp\.server\b"#) || command(c, about: task["description"] as? String ?? "") == .startet { return true }
+        // "Build and start the dev server" klingt nach Bauen, bleibt aber ein Server. "cargo run" kann dagegen auch eine lange Rechnung sein.
+        return command(c) == .startet && !has(#"\b(cargo|swift|go|dotnet|flutter) run\b|\bvite build\b|(^|[;&|]\s*)open\b"#)
+    }
+    private static func ended(_ task: [String: Any]) -> Bool { ["completed", "failed", "killed", "stopped", "cancelled"].contains(task["status"] as? String ?? "") }
 
     static func failure(_ error: String) -> Reaction {
         switch error {

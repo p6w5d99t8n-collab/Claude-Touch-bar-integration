@@ -22,6 +22,8 @@ enum Settings {
     static var world: World { get { d.string(forKey: "world").flatMap(World.init) ?? .wiese } set { d.set(newValue.rawValue, forKey: "world") } }
     static var limitPace: LimitPace { get { d.string(forKey: "limitPace").flatMap(LimitPace.init) ?? .dynamisch } set { d.set(newValue.rawValue, forKey: "limitPace") } }
     static var asksAfterAnswer: Bool { get { d.object(forKey: "asksAfterAnswer") as? Bool ?? true } set { d.set(newValue, forKey: "asksAfterAnswer") } }
+    /// Leiser Ton, wenn Claude dich braucht und du woanders bist.
+    static var sounds: Bool { get { d.object(forKey: "sounds") as? Bool ?? true } set { d.set(newValue, forKey: "sounds") } }
     /// Grafik für das Wochenlimit im kleinen Fenster.
     static var weekArt: WeekArt { get { d.string(forKey: "weekArt").flatMap(WeekArt.init) ?? .kaffee } set { d.set(newValue.rawValue, forKey: "weekArt") } }
     /// nil = wie der Mac.
@@ -40,13 +42,20 @@ class AnimatedView: NSView {
     var ultracode = false { didSet { if ultracode != oldValue { needsDisplay = true; schedule() } } }
     /// So viele Agents arbeiten gerade: Je mehr, desto wilder die Ultracode-Welt.
     var agents = 0 { didSet { if agents != oldValue { needsDisplay = true; schedule() } } }
-    /// Wie hoch die Wiese stehen soll, 0 bis 1; nil = schwarz. Bei Ultracode ist stattdessen die lila Welt da.
-    var meadow: CGFloat? { didSet { if meadow != oldValue { needsDisplay = true; schedule() } } }
-    private var grown = Lawn()
-    var lawn: Lawn { frozen.map { Lawn(part: meadow ?? 0, clock: $0) } ?? grown }
-    var hasWorld: Bool { ultracode || meadow != nil }
+    /// So voll soll die Welt dahinter sein, 0 bis 1; nil = schwarz. Bei Ultracode ist stattdessen die lila Welt da.
+    var filled: CGFloat? { didSet { if filled != oldValue { needsDisplay = true; schedule() } } }
+    var world = World.wiese { didSet { if world != oldValue { needsDisplay = true; schedule() } } }
+    /// Claude plant nur: Dahinter liegt ein Bauplan, bei Ultracode als Linien über der lila Welt.
+    var plans = false { didSet { if plans != oldValue { needsDisplay = true; schedule() } } }
+    private var grown = Growth()
+    private var starts = 0
+    func startEmpty() { grown = Growth(); starts += 1 }
+    /// Für die Vorschau: Fängt die Leiste leer an, dann auch sie.
+    func startEmpty(with o: AnimatedView) { if starts != o.starts { startEmpty(); starts = o.starts } }
+    var growth: Growth { frozen.map { Growth(part: filled ?? 0, clock: $0) } ?? grown }
+    var hasWorld: Bool { ultracode || plans || filled != nil }
     /// Im Sturm und im hohen Gras bekommt das Tier einen dunklen Rand, damit es sich vom hellen Hintergrund abhebt.
-    var dressed: Outfit { var o = outfit; o.ultra = ultracode; o.rim = ultracode ? min(1, weather.power * 2.5) : meadow != nil ? min(1, lawn.part * 3) : 0; return o }
+    var dressed: Outfit { var o = outfit; o.ultra = ultracode; o.rim = ultracode ? min(1, weather.power * 2.5) : !hasWorld ? 0 : plans || world != .wiese ? 1 : min(1, growth.part * 3); return o }
     var count = 2
     private var start = CACurrentMediaTime()
     private var timer: Timer?
@@ -60,11 +69,21 @@ class AnimatedView: NSView {
     /// Die Ultracode-Welt läuft über einen Szenenwechsel hinweg weiter. Steht das Tier still und ist kein Agent da, steht auch sie.
     private var sky = Weather()
     var weather: Weather { frozen.map { Weather(power: Weather.power(agents: agents), clock: $0) } ?? sky }
-    private var worldFrame: Double? { ultracode ? sky.nextFrame(agents: agents) : meadow.flatMap { grown.nextFrame(goal: $0) } }
+    private var worldFrame: Double? { ultracode ? sky.nextFrame(agents: agents) : hasWorld ? grown.nextFrame(goal: filled ?? 0) : nil }
     func blowOn() {
         guard hasWorld, frozen == nil, worldFrame != nil || Mascot.nextFrame(reaction, time) != nil else { return }
-        if ultracode { sky.advance(to: CACurrentMediaTime(), agents: agents) } else if let meadow { grown.advance(to: CACurrentMediaTime(), goal: meadow) }
+        if ultracode { sky.advance(to: CACurrentMediaTime(), agents: agents) }
+        // Der Bauplan liegt auch über der lila Welt und zeichnet nach dieser Uhr.
+        if !ultracode || plans { grown.advance(to: CACurrentMediaTime(), goal: filled ?? 0) }
     }
+    /// Was hinter dem Tier liegt. `texts`: Dahinter bleibt es dunkel. `edged`: Der Text darin hat einen dunklen Rand, dann stört nur Unruhe.
+    func drawWorld(_ c: CGContext, _ b: CGRect, home: CGRect, texts: [ClosedRange<CGFloat>] = [], edged: Bool = false, fade: CGFloat = 0) {
+        let dark = edged ? [] : texts, calm = edged ? texts : []
+        if ultracode { UltraWorld.draw(c, b, weather, look: outfit.look, home: home.midX, texts: texts, alpha: worldAlpha, fade: plans ? 0 : fade) }
+        if plans { Scenery.blueprint(c, b, growth, look: outfit.look, home: home, texts: dark, calm: calm, ultra: ultracode, alpha: worldAlpha, fade: fade); return }
+        if !ultracode, filled != nil { Scenery.draw(world, c, b, growth, look: outfit.look, home: home, texts: dark, calm: calm, alpha: worldAlpha, fade: fade) }
+    }
+    func drawFront(_ c: CGContext, _ b: CGRect) { if !ultracode, !plans, filled != nil { Scenery.front(world, c, b, growth, look: outfit.look, alpha: worldAlpha) } }
     /// Während der Gitarren-Nummer hat die ihre eigene Bühne; die Welt blendet erst ein, wenn sie ausklingt.
     var worldAlpha: CGFloat { reaction == .rockt ? CGFloat(max(0, min(1, (time - Rock.length + 0.7) / 0.7))) : 1 }
 
@@ -149,11 +168,9 @@ final class TrayView: AnimatedView {
         case .animal: race = Race()
         }
         let stage = CGRect(x: 0, y: 0, width: bounds.width, height: big ? 30 : 20)
-        let lawn = ultracode || meadow == nil ? nil : self.lawn
-        if ultracode { UltraWorld.draw(c, stage, weather, look: outfit.look, home: stage.midX, alpha: worldAlpha) }
-        if let lawn { Meadow.draw(c, stage, lawn, look: outfit.look, alpha: worldAlpha, fade: 6) }
+        drawWorld(c, stage, home: stage, fade: ultracode ? 0 : 6)
         Mascot.draw(c, bounds: stage, reaction, t: time, outfit: dressed, count: count)
-        if let lawn { Meadow.front(c, stage, lawn, look: outfit.look, alpha: worldAlpha) }
+        drawFront(c, stage)
         if !big {
             let color: NSColor
             switch reaction.tone {
@@ -194,8 +211,8 @@ final class BarView: AnimatedView {
         case ask(Ask, project: String)
     }
 
-    /// Was die Statusleiste zeigt: das Tier, woraus sich Kontext oder Limit zusammensetzen, oder alle Chats.
-    enum Page { case pet, context, limit, chats }
+    /// Was die Statusleiste zeigt: das Tier, woraus sich Kontext oder Limit zusammensetzen, alle Chats oder die Woche.
+    enum Page { case pet, context, limit, chats, week }
 
     private(set) var content: Content = .none
     var page = Page.pet {
@@ -232,6 +249,12 @@ final class BarView: AnimatedView {
     /// Seit wann gefeiert wird, dass es weitergeht.
     var party: Double? { didSet { if party != oldValue { rebuild(); schedule() } } }
     static let partyTime = 6.0
+    /// Kurz nach einer längeren Antwort: was dabei herausgekommen ist. Steht dort, wo sonst Kontext und Limit sind.
+    var card: Card? { didSet { if card != oldValue { rebuild() } } }
+    /// Ein Server läuft schon lange.
+    var server: ServerHint? { didSet { if server != oldValue { rebuild() } } }
+    struct ServerHint: Equatable { var title: String, rest: String }
+    var review = Review() { didSet { if review != oldValue { needsDisplay = true } } }
     /// Eine Frage ist weggeklappt: Dann holt ein Tipp auf den Text sie zurück, statt die Chats zu zeigen.
     var askWaits = false { didSet { if askWaits != oldValue { rebuild() } } }
     var gauges: [Gauge] = [] { didSet { if gauges != oldValue { rebuild() } } }
@@ -278,7 +301,7 @@ final class BarView: AnimatedView {
     override var nextFrame: Double? {
         switch visiblePage {
         case .pet: return super.nextFrame
-        case .context, .limit: return extraFrame
+        case .context, .limit, .week: return extraFrame
         case .chats: return ([extraFrame] + chatsShown.map { Mascot.nextFrame($0.reaction, time(of: $0)) }).compactMap { $0 }.min()
         }
     }
@@ -349,6 +372,9 @@ final class BarView: AnimatedView {
         chats = b.chats
         pause = b.pause
         party = b.party
+        card = b.card
+        server = b.server
+        review = b.review
         page = b.page
         chatsFrom = b.chatsFrom
         // Zurück geht es, wenn das Vorbild zurückgeht.
@@ -374,7 +400,7 @@ final class BarView: AnimatedView {
     /// "Zum Erlauben halten" ist in manchen Sprachen länger. Die Taste wächst mit, damit der Hinweis nie fehlt.
     private static var allowWidth: CGFloat { max(126, ceil((Language.text.allow as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width) + 12) }
 
-    private var textWidth: CGFloat = 0
+    private(set) var textWidth: CGFloat = 0
     private var commandLines: [String]?
 
     /// Breit genug für den längsten Text: "167k / 200k" und "100 % · bis 20:20".
@@ -384,6 +410,67 @@ final class BarView: AnimatedView {
     private var gaugeX: CGFloat {
         let n = min(gauges.count, Self.gaugeWidths.count)
         return bounds.width - 6 - Self.gaugeWidths.prefix(n).reduce(0, +) - CGFloat(max(0, n - 1)) * Self.gaugeGap
+    }
+
+    // MARK: Fakten und Server
+
+    private static let factGap: CGFloat = 20, factFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    static func width(_ f: Fact) -> CGFloat { max(width(f.label, gaugeFonts.label), width(f.parts.map(\.text).joined(separator: " "), factFont)) + 1 }
+    static func width(_ all: [Fact]) -> CGFloat { all.map(width).reduce(0, +) + CGFloat(max(0, all.count - 1)) * factGap }
+    private func factsX(_ all: [Fact]) -> CGFloat { bounds.width - 6 - Self.width(all) }
+
+    private func draw(_ facts: [Fact]) {
+        var x = factsX(facts)
+        for f in facts {
+            let w = Self.width(f)
+            text(f.label, NSRect(x: x, y: 1, width: w, height: 14), Self.gaugeFonts.label, NSColor(white: onGrass ? 0.95 : hasWorld ? 0.8 : 0.66, alpha: 1), edge: onGrass)
+            var from = x
+            for p in f.parts {
+                let ink: NSColor = p.ink == .good ? NSColor(srgbRed: 0.45, green: 0.8, blue: 0.45, alpha: 1) : p.ink == .bad ? NSColor(srgbRed: 1, green: 0.47, blue: 0.43, alpha: 1) : p.ink == .gold ? paint(.gold) : NSColor(white: 0.97, alpha: 1)
+                let wide = Self.width(p.text, Self.factFont) + 1
+                text(p.text, NSRect(x: from, y: 14, width: wide, height: 15), Self.factFont, ink, edge: onGrass)
+                from += Self.width(p.text + " ", Self.factFont)
+            }
+            x += w + Self.factGap
+        }
+    }
+
+    /// Nur neben den Anzeigen, wie sie immer sind.
+    private var shownServer: ServerHint? { if case .status = content, pause == nil, party == nil, card == nil { return server }; return nil }
+    private static let rack = ["XXXXXXXXX", "XGXDDDDDX", "XXXXXXXXX", "XGXDDDDDX", "XXXXXXXXX", "XGXDDDDDX", "XXXXXXXXX"], rackCell: CGFloat = 2.5
+    static func width(_ s: ServerHint) -> CGFloat { min(150, 9 * rackCell + 7 + max(width(s.title, serverFonts.title), width(s.rest, serverFonts.rest)) + 1) }
+    private static let serverFonts = (title: NSFont.systemFont(ofSize: 11, weight: .semibold), rest: NSFont.systemFont(ofSize: 11))
+    private func serverX(_ s: ServerHint) -> CGFloat { gaugeX - 14 - Self.width(s) }
+
+    private func draw(_ s: ServerHint, _ c: CGContext) {
+        let x = serverX(s).rounded(), k = Self.rackCell, inks: [Character: NSColor] = ["X": NSColor(srgbRed: 0.42, green: 0.47, blue: 0.56, alpha: 1), "D": NSColor(srgbRed: 0.17, green: 0.19, blue: 0.25, alpha: 1), "G": NSColor(srgbRed: 0.42, green: 0.88, blue: 0.48, alpha: 1)]
+        if hasWorld { NSColor(white: 0, alpha: 0.8).setFill(); NSRect(x: x - 1, y: 5, width: 9 * k + 2, height: 7 * k + 2).fill() }
+        for (j, row) in Self.rack.enumerated() { for (i, ch) in row.enumerated() { inks[ch]?.setFill(); NSRect(x: x + CGFloat(i) * k, y: 6 + CGFloat(j) * k, width: k, height: k).fill() } }
+        let from = x + 9 * k + 7, w = gaugeX - 14 - from
+        text(s.title, NSRect(x: from, y: 1, width: w, height: 14), Self.serverFonts.title, NSColor(white: 0.95, alpha: 1), edge: onGrass)
+        text(s.rest, NSRect(x: from, y: 14, width: w, height: 15), Self.serverFonts.rest, NSColor(white: onGrass ? 0.95 : hasWorld ? 0.86 : 0.7, alpha: 1), edge: onGrass)
+    }
+
+    // MARK: Die Woche
+
+    private static let dayWidth: CGFloat = 40
+    static var weekEnd: CGFloat { partsX + 7 * dayWidth }
+    private func drawWeek() {
+        for (i, d) in review.days.enumerated() {
+            let x = Self.partsX + CGFloat(i) * Self.dayWidth, track = NSRect(x: x + 20, y: 2, width: 11, height: 26)
+            text(d.name, NSRect(x: x, y: 8, width: 19, height: 14), Self.gaugeFonts.label, NSColor(white: d.today ? 1 : d.part == nil ? 0.45 : 0.75, alpha: 1))
+            NSColor(white: 0.2, alpha: 1).setFill()
+            let pill = NSBezierPath(roundedRect: track, xRadius: 3, yRadius: 3)
+            pill.fill()
+            guard let p = d.part, p > 0 else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            pill.addClip()
+            (d.today ? paint(.gold) : ultracode ? Rock.purple : clay).setFill()
+            let h = max(2, track.height * CGFloat(p))
+            NSRect(x: track.minX, y: track.maxY - h, width: track.width, height: h).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        draw(review.facts)
     }
 
     private func drawGauges() {
@@ -639,11 +726,11 @@ final class BarView: AnimatedView {
                 return [back] + chatsShown.enumerated().map { Zone(rect: chatRect($0).insetBy(dx: 3, dy: 0), action: .chat($1.id), style: .none) }
                     + (chats.count > Self.chatsAtOnce ? [Zone(rect: moreRect.insetBy(dx: 3, dy: 0), action: .more, style: .none)] : [])
             }
-            if pause != nil || party != nil { textWidth = 200 }
+            if pause != nil || party != nil { textWidth = 200 } else if let card { textWidth = factsX(card.facts) - textX - 14 } else if let s = shownServer { textWidth = serverX(s) - textX - 12 }
             out.append(Zone(rect: CGRect(x: 0, y: 0, width: textX - 4, height: h), action: .pet, style: .none))
             // Jede Anzeige führt zu ihrer Aufschlüsselung, der Text dazwischen zu allen Chats.
             let chats = askWaits ? Action.open : .show(.chats)
-            if party != nil { out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: w - textX + 4, height: h), action: chats, style: .none)); break }
+            if party != nil || pause == nil && card != nil { out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: w - textX + 4, height: h), action: chats, style: .none)); break }
             if pause != nil {
                 out.append(Zone(rect: CGRect(x: textX - 4, y: 0, width: 200, height: h), action: chats, style: .none))
                 out.append(Zone(rect: CGRect(x: textX + 196, y: 0, width: w - textX - 196, height: h), action: .show(.limit), style: .none))
@@ -697,7 +784,12 @@ final class BarView: AnimatedView {
         case .none, .ask: return nil
         case .status where party != nil: return (Language.text.goesOn, Language.text.limitFree)
         case .status where pause != nil: return (Language.text.limitEmpty, Language.text.pause(Language.text.clock(pause!)))
-        case .status(let s, let r, let project): return (project, Words.long(s, r, now: now()) { ($0 as NSString).size(withAttributes: [.font: Self.restFont]).width <= textWidth })
+        case .status(_, _, let project) where card != nil: return (card!.title, project)
+        case .status(let s, let r, let project):
+            func fits(_ t: String) -> Bool { Self.width(t, Self.restFont) <= textWidth }
+            let rest = Words.long(s, r, now: now(), fits: fits)
+            // Neben dem Hinweis auf einen Server ist wenig Platz: lieber ein ganzes Wort als ein abgeschnittener Satz.
+            return (project, shownServer != nil && !fits(rest) ? r.words.short : rest)
         case .demo(let r): return (r.words.short, r.words.long)
         case .note(let title, let rest, _): return (title, rest)
         }
@@ -711,9 +803,13 @@ final class BarView: AnimatedView {
         return [textX...(textX + max(0, min(measured.width, textWidth)))]
     }
     /// Und wo die Anzeigen für Kontext und Limit stehen.
-    private var gaugeRange: [ClosedRange<CGFloat>] { pause != nil || party != nil ? [min(280, bounds.width)...bounds.width] : titles == nil || gauges.isEmpty ? [] : [min(gaugeX, bounds.width)...bounds.width] }
-    /// Name, Status und Anzeigen stehen vor hellem Gras; ein schmaler dunkler Rand um die Buchstaben hält sie lesbar. Bei Fragen bleibt es hinter dem Text dunkel.
-    private var onGrass: Bool { meadow != nil && !ultracode && titles != nil }
+    private var gaugeRange: [ClosedRange<CGFloat>] {
+        if pause != nil || party != nil { return [min(280, bounds.width)...bounds.width] }
+        if let card, titles != nil { return [min(factsX(card.facts), bounds.width)...bounds.width] }
+        return titles == nil || gauges.isEmpty ? [] : [min(shownServer.map(serverX) ?? gaugeX, bounds.width)...bounds.width]
+    }
+    /// Name, Status und Anzeigen stehen vor hellem Gras oder Schnee; ein schmaler dunkler Rand um die Buchstaben hält sie lesbar. Bei Fragen bleibt es hinter dem Text dunkel.
+    private var onGrass: Bool { hasWorld && !ultracode && titles != nil }
     private var measured: (titles: (title: String, rest: String), width: CGFloat) = (("", ""), 0)
 
     override func draw(_ dirty: NSRect) {
@@ -740,18 +836,17 @@ final class BarView: AnimatedView {
             switch page {
             case .context: drawContext()
             case .limit: drawLimit()
+            case .week: drawWeek()
             default: drawChats(c)
             }
             return
         }
-        let lawn = ultracode || meadow == nil ? nil : self.lawn
-        if ultracode { UltraWorld.draw(c, bounds, weather, look: outfit.look, home: animalX + 27, texts: written + gaugeRange, alpha: worldAlpha, fade: 26) }
         let home = CGRect(x: animalX, y: 0, width: 54, height: bounds.height)
-        if let lawn { Meadow.draw(c, bounds, lawn, look: outfit.look, home: home, texts: onGrass ? [] : written, calm: onGrass ? written + gaugeRange : [], alpha: worldAlpha, fade: 26) }
+        drawWorld(c, bounds, home: home, texts: written + gaugeRange, edged: onGrass, fade: 26)
         if reaction == .rockt { Rock.draw(c, bounds, time, pixel: outfit.look.pixelated) }
         for z in zones { draw(z) }
         Mascot.draw(c, bounds: home, reaction, t: time, outfit: dressed, count: count)
-        if let lawn { Meadow.front(c, home, lawn, look: outfit.look, alpha: worldAlpha) }
+        drawFront(c, home)
 
         func two(_ top: String, _ bottom: String, x: CGFloat, width: CGFloat) {
             text(top, NSRect(x: x, y: 1, width: width, height: 15), .systemFont(ofSize: 12, weight: .semibold), .white)
@@ -761,7 +856,9 @@ final class BarView: AnimatedView {
             let (title, rest) = titles
             text(title, NSRect(x: textX, y: 0, width: textWidth, height: 16), Self.titleFont, ultracode ? Rock.light : .white, edge: onGrass)
             text(rest, NSRect(x: textX, y: 15, width: textWidth, height: 15), Self.restFont, NSColor(white: onGrass ? 0.95 : hasWorld ? 0.86 : 0.7, alpha: 1), edge: onGrass)
-            if party == nil, pause == nil { drawGauges() }
+            if party == nil, pause == nil {
+                if let card { draw(card.facts) } else { drawGauges(); if let s = shownServer { draw(s, c) } }
+            }
             if showsSteps { drawSteps() }
             if let party { drawParty(party) } else if let pause { drawPause(pause) }
         }

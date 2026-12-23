@@ -1,15 +1,15 @@
 import Cocoa
 
-// Die Welt ohne Ultracode: eine Wiese am unteren Rand, die mit dem Kontext wächst.
+// Die Wiese: Sie wächst mit dem Kontext. Die anderen Welten stehen in Worlds.swift.
 
 /// Was hinter dem Tier zu sehen ist, solange Ultracode aus ist.
 enum World: String, CaseIterable {
-    case schwarz, wiese
+    case schwarz, wiese, winter, wasser, weltraum, stadt
 }
 
-/// Wie hoch die Wiese gerade steht. Sie wächst gemächlich; wird der Chat zusammengefasst, ist sie schnell wieder kurz.
-struct Lawn {
-    /// 0 = kahl, 1 = in voller Blüte
+/// Wie voll eine Welt gerade ist. Sie füllt sich gemächlich; wird der Chat zusammengefasst, ist sie schnell wieder leer.
+struct Growth {
+    /// 0 = leer, 1 = so voll, wie es geht; bei der Wiese von kahl bis in voller Blüte
     private(set) var part: CGFloat = 0
     private(set) var clock = 0.0
     private var last: Double?
@@ -18,7 +18,7 @@ struct Lawn {
     /// Fester Zustand für Testbilder.
     init(part: CGFloat, clock: Double) { self.part = part; self.clock = clock }
 
-    /// Voll ist sie dort, wo Claude Code den Chat von selbst zusammenfasst, sonst am Ende des Kontexts.
+    /// Ganz voll ist sie dort, wo Claude Code den Chat von selbst zusammenfasst, sonst am Ende des Kontexts.
     static func part(used: Int?, size: Int?, compact: Int?) -> CGFloat {
         guard let used, let end = compact.flatMap({ $0 > 0 ? $0 : nil }) ?? size, end > 0 else { return 0 }
         return CGFloat(max(0, min(1, Double(used) / Double(end))))
@@ -35,9 +35,33 @@ struct Lawn {
     func nextFrame(goal: CGFloat) -> Double? { part == goal ? nil : 1 / 15 }
 }
 
+/// Was alle Welten brauchen.
+enum Backdrop {
+    static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    /// 0 in einem der Bereiche, 1 ab 14 pt Abstand.
+    static func away(_ x: CGFloat, _ from: [ClosedRange<CGFloat>]) -> CGFloat { from.reduce(1) { min($0, max(0, min(1, max($1.lowerBound - x, x - $1.upperBound) / 14))) } }
+
+    /// Das breiteste freie Stück ohne Text und Tier, in Kästchen.
+    static func room(_ b: CGRect, home: CGRect, busy: [ClosedRange<CGFloat>]) -> (CGFloat, CGFloat) {
+        let u = b.height / 20
+        func empty(_ i: Int) -> Bool { let x = b.minX + (CGFloat(i) + 0.5) * u; return away(x, busy) >= 0.9 && (x < home.minX || x > home.maxX) }
+        let widest = (0..<Int((b.width / u).rounded(.up))).split { !empty($0) }.max { $0.count < $1.count }
+        return widest.map { (CGFloat($0.first!), CGFloat($0.last!)) } ?? (0, 0)
+    }
+
+    /// Links und rechts läuft das Bild in Schwarz aus.
+    static func edges(_ c: CGContext, width: CGFloat, fade: CGFloat) {
+        guard fade > 0 else { return }
+        let dark = CGGradient(colorsSpace: space, colors: [RGB(0).cg(), RGB(0).cg(0.62), RGB(0).cg(0.2), RGB(0).cg(0)] as CFArray, locations: [0, 0.35, 0.7, 1])!
+        c.drawLinearGradient(dark, start: .zero, end: CGPoint(x: fade, y: 0), options: [])
+        c.drawLinearGradient(dark, start: CGPoint(x: width, y: 0), end: CGPoint(x: width - fade, y: 0), options: [])
+    }
+}
+
 enum Meadow {
     /// Fester "Zufall" zwischen 0 und 1: Jeder Halm behält seine Höhe, Farbe und Reihenfolge.
-    private static func hash(_ i: Int, _ salt: Int) -> CGFloat {
+    static func hash(_ i: Int, _ salt: Int) -> CGFloat {
         var v = UInt64(truncatingIfNeeded: i &* 83_492_791 ^ salt &* 19_349_663) &+ 0x9E37_79B9_7F4A_7C15
         v = (v ^ (v >> 30)) &* 0xBF58_476D_1CE4_E5B9
         v = (v ^ (v >> 27)) &* 0x94D0_49BB_1331_11EB
@@ -58,11 +82,10 @@ enum Meadow {
     }
 
     /// `home`: Hier steht das Tier, davor flattert nichts. `texts`: Bereiche, in denen etwas zu lesen ist; dort ist das Gras dunkel, und es blüht nichts. `calm`: Hier ist das Gras hell, aber auch hier blüht und flattert nichts. `fade`: So breit laufen die Ränder in Schwarz aus.
-    static func draw(_ c: CGContext, _ b: CGRect, _ lawn: Lawn, look: Look, home: CGRect = .null, texts: [ClosedRange<CGFloat>] = [], calm: [ClosedRange<CGFloat>] = [], alpha: CGFloat = 1, fade: CGFloat = 0) {
+    static func draw(_ c: CGContext, _ b: CGRect, _ growth: Growth, look: Look, home: CGRect = .null, texts: [ClosedRange<CGFloat>] = [], calm: [ClosedRange<CGFloat>] = [], alpha: CGFloat = 1, fade: CGFloat = 0) {
         guard alpha > 0 else { return }
-        let u = b.height / 20, w = Int((b.width / u).rounded(.up)), t = lawn.clock, p = lawn.part, snap = look.pixelated
-        /// 0 in einem der Bereiche, 1 ab 14 pt Abstand.
-        func away(_ x: CGFloat, _ from: [ClosedRange<CGFloat>]) -> CGFloat { from.reduce(1) { min($0, max(0, min(1, max($1.lowerBound - b.minX - x, x + b.minX - $1.upperBound) / 14))) } }
+        let u = b.height / 20, w = Int((b.width / u).rounded(.up)), t = growth.clock, p = growth.part, snap = look.pixelated
+        func away(_ x: CGFloat, _ from: [ClosedRange<CGFloat>]) -> CGFloat { Backdrop.away(x + b.minX, from) }
         func open(_ x: CGFloat) -> CGFloat { away(x, texts) }
         let busy = texts + calm
         /// Böen laufen als Welle durch die Wiese; -1…1.
@@ -75,8 +98,7 @@ enum Meadow {
         c.scaleBy(x: u, y: u)
 
         // Ein wenig Schimmer über dem Boden, damit die Halme nicht im Schwarzen stehen
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        c.drawLinearGradient(CGGradient(colorsSpace: space, colors: [RGB(0x1F6B2E).cg(0.1 + 0.3 * p), RGB(0x1F6B2E).cg(0)] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: 20), end: CGPoint(x: 0, y: 14 - 9 * p), options: [])
+        c.drawLinearGradient(CGGradient(colorsSpace: Backdrop.space, colors: [RGB(0x1F6B2E).cg(0.1 + 0.3 * p), RGB(0x1F6B2E).cg(0)] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: 20), end: CGPoint(x: 0, y: 14 - 9 * p), options: [])
 
         // Halme nach Farbe sammeln: So sind es ein paar Füllungen statt Hunderter.
         var rects = [[CGRect]](repeating: [], count: greens.count * steps), blades = [[CGMutablePath]](repeating: [], count: greens.count * steps)
@@ -135,12 +157,7 @@ enum Meadow {
         }
 
         // Schmetterlinge ab der Hälfte, wo zwischen den Texten Platz ist
-        /// Das breiteste freie Stück: kein Text und nicht das Tier.
-        func empty(_ i: Int) -> Bool { let x = b.minX + (CGFloat(i) + 0.5) * u; return away(x - b.minX, busy) >= 0.9 && (x < home.minX || x > home.maxX) }
-        let widest = (0..<w).split { !empty($0) }.max { $0.count < $1.count }
-        var room: (CGFloat, CGFloat) = widest.map { (CGFloat($0.first!), CGFloat($0.last!)) } ?? (0, 0)
-        if busy.isEmpty { room = (0, 0) }
-        let from = room.0 + 4, wide = room.1 - 4 - from
+        let room = busy.isEmpty ? (0, 0) : Backdrop.room(b, home: home, busy: busy), from = room.0 + 4, wide = room.1 - 4 - from
         for (k, (start, ink)) in [(0.45, RGB(0xFFE066)), (0.8, RGB(0x9CC8FF))].enumerated() where p > start && wide > 16 {
             let s = t * 0.35 + Double(k) * 2.4
             var x = from + wide * CGFloat(0.5 + 0.5 * sin(s)), y = 5 + 2.6 * CGFloat(sin(s * 3.1)) + CGFloat(k)
@@ -151,21 +168,17 @@ enum Meadow {
             c.setFillColor(RGB(0x3A2A1C).cg()); c.fill(CGRect(x: x, y: y - 1, width: 1, height: 3))
         }
 
-        if fade > 0 {
-            let dark = CGGradient(colorsSpace: space, colors: [RGB(0).cg(), RGB(0).cg(0.62), RGB(0).cg(0.2), RGB(0).cg(0)] as CFArray, locations: [0, 0.35, 0.7, 1])!, end = b.width / u, f = fade / u
-            c.drawLinearGradient(dark, start: .zero, end: CGPoint(x: f, y: 0), options: [])
-            c.drawLinearGradient(dark, start: CGPoint(x: end, y: 0), end: CGPoint(x: end - f, y: 0), options: [])
-        }
+        Backdrop.edges(c, width: b.width / u, fade: fade / u)
     }
 
     /// Ein paar kurze Halme vor den Füßen: So steht das Tier in der Wiese statt davor.
-    static func front(_ c: CGContext, _ b: CGRect, _ lawn: Lawn, look: Look, alpha: CGFloat = 1) {
-        guard lawn.part > 0.12, alpha > 0, look != .retro else { return }
+    static func front(_ c: CGContext, _ b: CGRect, _ growth: Growth, look: Look, alpha: CGFloat = 1) {
+        guard growth.part > 0.12, alpha > 0, look != .retro else { return }
         let u = b.height / 20, w = Int(b.width / u)
         c.saveGState()
         c.setAlpha(alpha)
-        for i in 2..<max(3, w - 2) where hash(i, 31) < 0.12 + 0.3 * lawn.part {
-            let h = (1 + 2.4 * lawn.part * hash(i, 32)).rounded()
+        for i in 2..<max(3, w - 2) where hash(i, 31) < 0.12 + 0.3 * growth.part {
+            let h = (1 + 2.4 * growth.part * hash(i, 32)).rounded()
             c.setFillColor(greens[3 + i % 2].1.cg())
             c.fill(CGRect(x: b.minX + CGFloat(i) * u, y: b.maxY - h * u, width: u, height: h * u))
         }

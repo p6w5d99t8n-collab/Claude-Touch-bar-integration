@@ -74,6 +74,22 @@ protocol Texts {
     func pause(_ clock: String) -> String
     var goesOn: String { get }
     var limitFree: String { get }
+
+    // MARK: Was bei einer Antwort herausgekommen ist, und der Rückblick auf die Woche
+    func doneAfter(_ duration: String) -> String
+    var files: String { get }
+    var lines: String { get }
+    var tests: String { get }
+    var limitWord: String { get }
+    var thisWeek: String { get }
+    var busiestDay: String { get }
+    var startsOver: String { get }
+
+    // MARK: Ein Server läuft schon lange
+    var serverRuns: String { get }
+    func since(hours: Int) -> String
+    func server(hours: Int) -> String
+
     /// Sonntag zuerst, wie im Kalender von macOS.
     var days: [String] { get }
     /// Dasselbe in der Pixelschrift, zwei Buchstaben.
@@ -143,6 +159,9 @@ protocol Texts {
     var afterAnswer: String { get }
     var afterAnswerInfo: String { get }
     var weekPicture: String { get }
+    var sound: String { get }
+    var soundInfo: String { get }
+    var listen: String { get }
     var alwaysBig: String { get }
     var alwaysBigInfo: String { get }
     var withoutWord: String { get }

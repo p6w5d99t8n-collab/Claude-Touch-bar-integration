@@ -350,6 +350,9 @@ func values() {
     let known = "0b1c2d3e-0000-4000-8000-000000000001"
     try! fm.createDirectory(atPath: root + "q", withIntermediateDirectories: true); write([said(1, 0, 9)], to: root + "q/\(known).jsonl")
     check(Transcript.find(known, root: root)?.hasSuffix("q/\(known).jsonl") == true && Transcript.find("../fremd", root: root) == nil && Transcript.find("local_2", root: root) == nil, "Protokoll zu einer Sitzung finden")
+    write([#"{"sessionId":"local_4","cliSessionId":"c4","title":"Plan","cwd":"/x/Plan","lastFocusedAt":1,"permissionMode":"plan"}"#], to: sessions + "/a/b/local_4.json")
+    n = states.count; look(); wait(3) { states.count > n }
+    check(desk.sessions["c4"]?.plans == true && desk.sessions["c1"]?.plans == false, "Planmodus aus der Claude-App")
     desk.watch(look)
     RunLoop.main.run(until: Date() + 0.5)
     save(true); wait(5) { states.last == true }
@@ -791,8 +794,8 @@ func images(to dir: String) {
     }
 
     // Die Wiese: wächst mit dem Kontext bis zu dem Punkt, an dem zusammengefasst wird
-    check(Lawn.part(used: 367_000, size: 1_000_000, compact: 367_000) == 1 && Lawn.part(used: 100_000, size: 1_000_000, compact: 400_000) == 0.25 && Lawn.part(used: 250_000, size: 1_000_000, compact: nil) == 0.25, "voll beim Zusammenfassen, sonst am Ende")
-    check(Lawn.part(used: nil, size: 1_000_000, compact: 1) == 0 && Lawn.part(used: 5, size: nil, compact: nil) == 0 && Lawn.part(used: 9, size: 5, compact: nil) == 1, "unbekannt ist kahl, mehr als voll geht nicht")
+    check(Growth.part(used: 367_000, size: 1_000_000, compact: 367_000) == 1 && Growth.part(used: 100_000, size: 1_000_000, compact: 400_000) == 0.25 && Growth.part(used: 250_000, size: 1_000_000, compact: nil) == 0.25, "voll beim Zusammenfassen, sonst am Ende")
+    check(Growth.part(used: nil, size: 1_000_000, compact: 1) == 0 && Growth.part(used: 5, size: nil, compact: nil) == 0 && Growth.part(used: 9, size: 5, compact: nil) == 1, "unbekannt ist kahl, mehr als voll geht nicht")
     let stages: [CGFloat] = [0, 0.05, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1]
     let tall = stages.map { p in (0..<411).map { Double(Meadow.height($0, p).rounded()) }.reduce(0, +) / 411 }
     check(zip(tall, tall.dropFirst()).allSatisfy { $1 - $0 > 0.25 } && tall.last! < 13, "jede Stufe sichtbar höher: \(tall)")
@@ -801,7 +804,7 @@ func images(to dir: String) {
         let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(.black); c.fill(CGRect(x: 0, y: 0, width: 1232, height: 60))
         c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
-        Meadow.draw(c, CGRect(x: 0, y: 0, width: 616, height: 30), Lawn(part: part, clock: t), look: l, texts: [62...250, 356...616], fade: fade)
+        Meadow.draw(c, CGRect(x: 0, y: 0, width: 616, height: 30), Growth(part: part, clock: t), look: l, texts: [62...250, 356...616], fade: fade)
         return Data(bytes: c.data!, count: 4928 * 60)
     }
     for l in Look.allCases {
@@ -811,13 +814,13 @@ func images(to dir: String) {
         check(meadow(2, l, 1) != meadow(2.6, l, 1) && meadow(2, l, 0.5) == meadow(2, l, 0.5), "\(l.rawValue): der Wind weht, sonst bleibt alles gleich")
     }
     check((0..<60).allSatisfy { let d = meadow(3, .klassik, 1, fade: 26); return light(d, $0 * 4928) < 0.01 && light(d, $0 * 4928 + 1231 * 4) < 0.01 }, "Ränder der Wiese laufen in Schwarz aus")
-    var lawn = Lawn(), clock = 0.0
-    func grow(_ goal: CGFloat, _ seconds: Double) { for _ in 0..<Int(seconds * 15) { clock += 1 / 15; lawn.advance(to: clock, goal: goal) } }
-    check(Lawn(part: 0.4, clock: 0).nextFrame(goal: 0.4) == nil && lawn.nextFrame(goal: 0.4) != nil, "eigene Bilder nur beim Wachsen")
-    grow(0.8, 1); check(lawn.part > 0.2 && lawn.part < 0.6, "wächst fließend: \(lawn.part)")
-    grow(0.8, 12); check(lawn.part == 0.8, "ausgewachsen")
-    grow(0.05, 1); check(lawn.part < 0.25, "nach dem Zusammenfassen schnell kurz: \(lawn.part)")
-    grow(0.05, 8); check(lawn.part == 0.05 && lawn.nextFrame(goal: 0.05) == nil, "steht wieder still")
+    var growth = Growth(), clock = 0.0
+    func grow(_ goal: CGFloat, _ seconds: Double) { for _ in 0..<Int(seconds * 15) { clock += 1 / 15; growth.advance(to: clock, goal: goal) } }
+    check(Growth(part: 0.4, clock: 0).nextFrame(goal: 0.4) == nil && growth.nextFrame(goal: 0.4) != nil, "eigene Bilder nur beim Wachsen")
+    grow(0.8, 1); check(growth.part > 0.2 && growth.part < 0.6, "wächst fließend: \(growth.part)")
+    grow(0.8, 12); check(growth.part == 0.8, "ausgewachsen")
+    grow(0.05, 1); check(growth.part < 0.25, "nach dem Zusammenfassen schnell kurz: \(growth.part)")
+    grow(0.05, 8); check(growth.part == 0.05 && growth.nextFrame(goal: 0.05) == nil, "steht wieder still")
 
     // Hinter Name, Status und Anzeigen ist die Wiese so hell wie im Freien; dort steht kein Buchstabe direkt an hellem Gras
     func written(_ l: Look, _ part: CGFloat?, _ t: Double = 1.05, ask: Bool = false) -> Data {
@@ -825,7 +828,7 @@ func images(to dir: String) {
         v.gauges = [Gauge(label: "Kontext", value: "268k / 1M", part: 0.268), Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29)]
         v.now = { Date(timeIntervalSince1970: 1125) }
         var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date(timeIntervalSince1970: 1000)); s.activity = .tool; s.tool = "Edit"; s.file = "Zz 1247 Datei.swift"; s.workStart = Date(timeIntervalSince1970: 1000)
-        v.outfit = Outfit(look: l); v.meadow = part; v.frozen = t
+        v.outfit = Outfit(look: l); v.filled = part; v.frozen = t
         v.show(ask ? .ask(Ask(session: "s", agent: nil, tool: "Bash", input: ["command": "npm test"], created: Date(), reply: { _ in }), project: "Wetterstation") : .status(s, .aendert, project: "Wetterstation"))
         v.frozen = t
         let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -994,8 +997,8 @@ func images(to dir: String) {
     var petted = 0, opened = 0
     plain.onPet = { petted += 1 }; plain.onOpen = { opened += 1 }
     plain.perform(.pet); check(petted == 1 && opened == 0, "Kitzeln öffnet keinen Chat")
-    for (i, p) in [CGFloat(0.12), 0.4, 0.7, 1].enumerated() { bar(BarView.statusWidth, .status(s, .aendert, project: "Wetterstation"), "leiste-wiese-\(i)") { $0.gauges = gauges; $0.meadow = p; $0.outfit = Outfit(look: .klassik) } }
-    bar(960, ask("Bash", ["command": "npm test"]), "leiste-wiese-frage") { $0.meadow = 0.8; $0.outfit = Outfit(look: .klassik) }
+    for (i, p) in [CGFloat(0.12), 0.4, 0.7, 1].enumerated() { bar(BarView.statusWidth, .status(s, .aendert, project: "Wetterstation"), "leiste-wiese-\(i)") { $0.gauges = gauges; $0.filled = p; $0.outfit = Outfit(look: .klassik) } }
+    bar(960, ask("Bash", ["command": "npm test"]), "leiste-wiese-frage") { $0.filled = 0.8; $0.outfit = Outfit(look: .klassik) }
     bar(960, ask("AskUserQuestion", ["questions": [q("Welche Datenbank soll das neue Projekt verwenden, wenn es offline funktionieren muss?", ["SQLite (Recommended)", "PostgreSQL", "Beides, je nach Umgebung umschaltbar"])]]), "leiste-2-frage")
     bar(960, ask("AskUserQuestion", ["questions": [q("Welche Funktionen möchtest du aktivieren?", ["Dunkler Modus", "Benachrichtigungen bei neuen Einträgen", "Export", "Offline"], multi: true), q("B", ["x", "y"])]]), "leiste-3-mehrfach") { $0.perform(.pick(1)) }
     bar(960, ask("Bash", ["command": "npm test"]), "leiste-4-erlauben") { $0.demoHold = 0.45 }
@@ -1011,7 +1014,7 @@ func images(to dir: String) {
         let m = SettingsModel()
         m.look = .klassik
         let bar = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), small = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
-        bar.outfit = Outfit(look: .klassik, costume: .santa); bar.gauges = gauges; bar.ultracode = ultra; bar.meadow = 0.7; bar.show(.status(s, .aendert, project: "Wetterstation"))
+        bar.outfit = Outfit(look: .klassik, costume: .santa); bar.gauges = gauges; bar.ultracode = ultra; bar.filled = 0.7; bar.show(.status(s, .aendert, project: "Wetterstation"))
         small.outfit = bar.outfit; small.ultracode = ultra; small.inside = .week; small.week = Week(part: 0.19, gone: 0.22, until: 1)
         m.preview.bar.now = { Date(timeIntervalSince1970: 1125) }
         m.preview.mirror(bar, small)
@@ -1043,8 +1046,11 @@ func images(to dir: String) {
         check(Settings.weekArt == .ring && Settings.look == .neon && told == 3, "Kacheln anklicken")
         click("expanded")
         check(!Settings.expanded && told == 4, "Schalter anklicken")
-        click("world.schwarz")
-        check(m.world == .schwarz && Settings.world == .schwarz && told == 5, "Welt anklicken")
+        for (i, w) in World.allCases.enumerated().reversed() where w != Settings.world { click("world.\(w.rawValue)"); check(m.world == w && Settings.world == w, "Welt \(i) anklicken") }
+        check(m.world == .schwarz && told == 4 + World.allCases.count, "jede Welt wird einmal gemeldet: \(told)")
+        told = 5
+        click("listen"); check(started == [.news, .sound] && Settings.sounds && told == 5, "Ton anhören, ohne ihn umzuschalten")
+        Settings.sounds = false; m.sync(); check(!m.sounds && told == 5, "Ton ausgeschaltet"); Settings.sounds = true; m.sync()
         Settings.look = .klassik; Settings.limitPace = .aus; Settings.expanded = true; Settings.world = .wiese
         m.sync()
         check(m.look == .klassik && m.world == .wiese && m.pace == .aus && m.expanded && told == 5, "Änderungen von der Touch Bar kommen an")
@@ -1320,7 +1326,7 @@ func chatsAndSteps(to dir: String) {
     // MARK: Säule
     func steps(_ s: String) -> [Steps.State] { s.map { $0 == "x" ? .done : $0 == ">" ? .now : .open } }
     for (name, s, ultra, grass) in [("6", "xxx>..", false, nil), ("10", "xxxx>.....", false, nil), ("20", "xxxxxxxxxxxx>.......", false, nil), ("ultracode", "xxx>..", true, nil), ("wiese", "xxx>..", false, 0.9)] as [(String, String, Bool, CGFloat?)] {
-        let r = photo(bar { $0.steps = steps(s); $0.ultracode = ultra; $0.agents = ultra ? 6 : 0; $0.meadow = grass }, "schritte-\(name)")
+        let r = photo(bar { $0.steps = steps(s); $0.ultracode = ultra; $0.agents = ultra ? 6 : 0; $0.filled = grass }, "schritte-\(name)")
         let low = color(r, 60.5, 27.5), high = color(r, 60.5, 2)
         check(low.g > 0.6 && low.g > low.r + 0.2 && abs(high.r - high.g) < 0.06 && high.r < 0.45, "\(name): unten grün, oben grau: \(low) \(high)")
     }
@@ -1363,7 +1369,7 @@ func chatsAndSteps(to dir: String) {
     // MARK: Limit leer und wieder frei
     let rest = bar { $0.setReaction(.schlaeft); $0.now = { reset.addingTimeInterval(-23 * 60 - 47) }; $0.pause = reset }
     check(rest.titles?.title == "Limit erreicht" && rest.titles?.rest == "macht Pause bis 22:00" && hit(rest, 30) == .pet && hit(rest, 100) == .show(.chats) && hit(rest, 400) == .show(.limit), "Pause: \(String(describing: rest.titles))")
-    _ = photo(rest, "limit-leer"); rest.now = { reset.addingTimeInterval(-3 * 3600 - 65) }; rest.meadow = 0.8; _ = photo(rest, "limit-leer-wiese"); rest.steps = steps("x>"); check(hit(rest, 60) != .show(.pet) && rest.nextFrame ?? 9 <= 1, "die Uhr läuft jede Sekunde")
+    _ = photo(rest, "limit-leer"); rest.now = { reset.addingTimeInterval(-3 * 3600 - 65) }; rest.filled = 0.8; _ = photo(rest, "limit-leer-wiese"); rest.steps = steps("x>"); check(hit(rest, 60) != .show(.pet) && rest.nextFrame ?? 9 <= 1, "die Uhr läuft jede Sekunde")
     for part in [0.0, 0.1, 0.5, 0.97] { rest.now = { reset.addingTimeInterval(-100 - part) }; let next = rest.extraFrame!, after = part - next; check(next <= 1 && next >= 0.05 && (part == 0 || after < 0) && after > -1, "nächstes Bild gleich nach der vollen Sekunde: \(part) \(next)") }
     let party = bar { $0.setReaction(.tanzt); $0.party = 0 }; check(party.titles?.title == "Es geht weiter!" && hit(party, 500) == .show(.chats), "es geht weiter"); _ = photo(party, "limit-frei")
     party.party = nil; check(party.titles?.title == "Wetterstation Balkon", "danach wie immer")
@@ -1383,11 +1389,11 @@ func tour(to dir: String) {
     for l in Language.allCases {
         Language.current = l
         let t = Tour(start: start), b = bar(), copy = bar()
-        var skipped = 0, tapped = 0, last: Tour.Frame?, seen: [String] = [], columns = Set<Int>(), done = Set<Int>(), used = Set<String>(), at = start, times = 0.0
+        var skipped = 0, tapped = 0, rings = 0, last: Tour.Frame?, seen: [String] = [], used = Set<String>(), at = start, times = 0.0
         b.now = { at }; copy.now = { at }; b.stayTime = 1000
         b.onSkip = { skipped += 1 }; b.onPet = { tapped += 1 }; b.onChat = { _ in tapped += 1 }; b.onOpen = { tapped += 1 }
         func note(_ s: String) { if seen.last != s { seen.append(s) } }
-        check((120...160).contains(t.length), "\(l): dauert \(t.length) Sekunden")
+        check((100...130).contains(t.length), "\(l): dauert \(t.length) Sekunden")
         while let f = t.frame(at: at) {
             Tour.show(f, on: b, after: last)
             check(b.zones.map(\.action) == [.skip] && b.zones[0].rect == b.bounds, "\(l) \(times) s: ein Tipp springt nur weiter")
@@ -1395,20 +1401,19 @@ func tour(to dir: String) {
             if case .note(let title, let text, _) = f.content {
                 let room = BarView.statusWidth - 62 - 6
                 check(width(title, .systemFont(ofSize: 13, weight: .semibold)) <= room && width(text, .systemFont(ofSize: 12)) <= room, "\(l): Schild „\(title)“ passt nicht")
-                name = "schild"
-            } else if f.party { name = "frei" } else if f.pause != nil { name = "leer" } else if f.page != .pet { name = "\(f.page)" + (f.chatsFrom > 0 ? "+" : "") }
-            else if !f.steps.isEmpty { name = f.ultracode ? "ultra" : "stufen"; columns.insert(f.steps.count); if f.steps.count == 6, !f.ultracode { done.insert(f.steps.filter { $0 == .done }.count) } }
-            else { name = f.gauges.count > 1 && f.gauges[1].ahead ?? 0 >= 1 ? "rot" : f.gauges.last?.ahead != nil ? "dunkel" : "tier" }
+                name = "schild"; if f.rings { rings += 1 }
+            } else if f.card != nil { name = "karte" } else if f.server != nil { name = "server" } else if f.plans { name = "plan" } else if f.page != .pet { name = "\(f.page)" }
+            else { name = f.world == .schwarz ? "tier" : f.world.rawValue }
             note(name)
-            if name != "schild", b.visiblePage == .pet { check(width(b.titles!.rest, .systemFont(ofSize: 12)) <= (f.pause != nil || f.party ? 200 : 270 - 8), "\(l) \(times) s: „\(b.titles!.rest)“ ist zu lang") }
-            if name == "chats" || name == "chats+" { check(b.chatsFrom == f.chatsFrom && b.chats.count == 5, "\(l): Auswahl blättert") }
-            if times.truncatingRemainder(dividingBy: 6) == 0 { copy.follow(b); copy.outfit = b.outfit; copy.ultracode = b.ultracode; copy.agents = b.agents; copy.meadow = b.meadow; copy.count = b.count
+            if name != "schild", b.visiblePage == .pet { check(width(b.titles!.title, .systemFont(ofSize: 13, weight: .semibold)) <= b.textWidth && width(b.titles!.rest, .systemFont(ofSize: 12)) <= b.textWidth, "\(l) \(times) s: „\(b.titles!.rest)“ ist zu lang für \(b.textWidth)") }
+            if name == "week" { check(b.review.days.map { $0.part != nil } == [true, true, true, true, true, false, false] && b.review.days[4].today && b.review.facts.count == 3, "\(l): mitten in der Woche") }
+            if times.truncatingRemainder(dividingBy: 6) == 0 { copy.follow(b); copy.outfit = b.outfit; copy.ultracode = b.ultracode; copy.agents = b.agents; copy.filled = b.filled; copy.world = b.world; copy.plans = b.plans; copy.count = b.count
                 check(photo(copy).tiffRepresentation == photo(b).tiffRepresentation, "\(l) \(times) s: die Vorschau in den Einstellungen zeigt dasselbe") }
             if used.insert(name + (name == "schild" ? "\(seen.count)" : "")).inserted, l == .de || name == "schild" { _ = photo(b, "ablauf-\(l)-\(String(format: "%03d", Int(times)))-\(name)") }
             last = f; times += 0.5; at = start.addingTimeInterval(times)
         }
-        check(seen == ["schild", "stufen", "ultra", "schild", "dunkel", "rot", "schild", "chats", "chats+", "schild", "context", "tier", "schild", "leer", "frei", "schild"], "\(l): alles kommt einmal: \(seen)")
-        check(columns == [6, 10] && done == Set(0...6), "\(l): die Säule füllt sich Stufe für Stufe: \(columns) \(done.sorted())")
+        check(seen == ["schild", "winter", "wasser", "weltraum", "stadt", "schild", "plan", "schild", "tier", "karte", "tier", "schild", "tier", "week", "tier", "schild", "server", "schild"], "\(l): alles kommt einmal: \(seen)")
+        check(rings == 8, "\(l): der Ton gehört nur zu seinem Schild: \(rings)")
         b.perform(b.zones[0].action); check(skipped == 1 && tapped == 0, "\(l): Tippen löst nichts Echtes aus")
         b.onSkip = nil; b.page = .pet; check(b.zones.count > 1 || b.zones.isEmpty, "\(l): danach gelten wieder die echten Tasten")
     }
@@ -1416,9 +1421,11 @@ func tour(to dir: String) {
     var t = Tour(start: start), jumps = 0
     while t.frame(at: start) != nil, jumps < 50 { t.skip(at: start); jumps += 1 }
     check(jumps == 16, "nach \(jumps) Sprüngen ist Schluss"); t.skip(at: start); check(t.frame(at: start) == nil, "vorbei bleibt vorbei")
-    // Die Uhr läuft auf null, danach wird gefeiert
-    let whole = Tour(start: start), s = stride(from: 0.0, to: whole.length, by: 0.1).map { start.addingTimeInterval($0) }, first = s.first { whole.frame(at: $0)!.party }!, before = whole.frame(at: first.addingTimeInterval(-0.15))!
-    check(abs(before.pause!.timeIntervalSince(first)) < 0.2, "die Uhr steht auf null, wenn es weitergeht")
+    // Jede Welt fängt leer an und ist am Ende so gut wie voll
+    let whole = Tour(start: start), live = bar(); live.frozen = nil
+    var before: Tour.Frame?, parts: [World: (CGFloat, CGFloat)] = [:]
+    for x in stride(from: 0.0, to: 46, by: 0.25) { let f = whole.frame(at: start.addingTimeInterval(x))!; Tour.show(f, on: live, after: before); before = f; if let p = f.filled { let g = live.growth.part; parts[f.world] = (parts[f.world]?.0 ?? g, p) } }
+    check(parts.count == 4 && parts.values.allSatisfy { $0.0 == 0 && $0.1 == 1 }, "Welten füllen sich: \(parts)")
 }
 
 func languages(to dir: String) {
@@ -1443,11 +1450,11 @@ func languages(to dir: String) {
         for r in Reaction.allCases { all += [t.words(r).short, t.words(r).long, t.behind(r)] + (t.working(r, on: "x").map { [$0] } ?? []) }
         all += Look.allCases.map(t.name) + World.allCases.map(t.name) + WeekArt.allCases.map(t.name) + LimitPace.allCases.flatMap { [t.name($0), t.info($0)] }
         all += [Permission.Kind.command, .webPage, .webSearch, .readFile, .changeFile, .tool].map(t.title)
-        return all + [t.agents(3), t.slow("x"), t.finished("x", after: "1 min"), t.asked("1:00"), t.retry("1:00"), t.nextTime("1:00"), t.currentPace(5), t.noConnection("x"), t.until("1:00"), t.until(day: "x"), t.pause("1:00")] + t.tourChats + Tour.Stop.allCases.flatMap { [t.tour($0).title, t.tour($0).text] }
+        return all + [t.agents(3), t.slow("x"), t.finished("x", after: "1 min"), t.asked("1:00"), t.retry("1:00"), t.nextTime("1:00"), t.currentPace(5), t.noConnection("x"), t.until("1:00"), t.until(day: "x"), t.pause("1:00"), t.doneAfter("1 min"), t.since(hours: 2), t.server(hours: 2)] + t.tourChats + Tour.Stop.allCases.flatMap { [t.tour($0).title, t.tour($0).text] }
     }
     let german = Set(everything(German()))
     // Diese Wörter heißen wirklich gleich.
-    let shared: Set = ["Pixel", "3D", "Neon", "Retro", "Ring", "offline", "iPhone", "ULTRA!", "In Claude", "5 MIN", "10 MIN", "15 MIN", "30 MIN", "2 MIN", "STYLE", "System", "x", ""]
+    let shared: Set = ["Pixel", "3D", "Neon", "Retro", "Ring", "offline", "iPhone", "ULTRA!", "In Claude", "Winter", "Tests", "Limit", "5 MIN", "10 MIN", "15 MIN", "30 MIN", "2 MIN", "STYLE", "System", "x", ""]
     for l in Language.allCases {
         Language.current = l
         let t = l.texts, all = everything(t)
@@ -1506,6 +1513,21 @@ func languages(to dir: String) {
         }
         let least = [200_000, 1_000_000].flatMap { size in stride(from: 0, through: size, by: 1000).map { gap(.context(used: $0, size: size, compact: nil), 0) } }.min()!
         check(least >= 3, "\(l): Kontext hat nur \(least) Punkte Abstand")
+
+        // Karte, Server und Rückblick: auch mit den größten Zahlen berührt sich nichts
+        let wide = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), long = Session(id: "s", since: Date(), updated: Date())
+        wide.gauges = [.context(used: 167_000, size: 200_000), .limit(nil, now: Date())]
+        wide.show(.status(long, .geschafft, project: "x"))
+        wide.card = Card(title: t.doneAfter(Words.duration(23 * 3600 + 59 * 60)), facts: [Fact(t.files, "9999"), Fact(t.lines, [.init(text: "+9999"), .init(text: "−9999")]), Fact(t.tests, "9999 ✓"), Fact(t.limitWord, "+" + t.percent(100))])
+        check(width(wide.titles!.title, .systemFont(ofSize: 13, weight: .semibold)) <= wide.textWidth && wide.textWidth > 170, "\(l): „\(wide.titles!.title)“ passt neben die Karte: \(wide.textWidth)")
+        wide.card = nil; wide.server = .init(title: t.serverRuns, rest: t.since(hours: 48))
+        check(BarView.width(wide.server!) < 150 && BarView.width(BarView.ServerHint(title: "x", rest: t.server(hours: 48))) < 150 && wide.textWidth > 125, "\(l): Hinweis auf einen Server ist \(BarView.width(wide.server!)) breit, daneben bleiben \(wide.textWidth)")
+        for day in 0..<7 {
+            let noon = Calendar.current.date(byAdding: .day, value: day, to: Calendar.current.date(bySettingHour: 22, minute: 50, second: 0, of: Date())!)!
+            let r = Review.of(PlanLimit.Value(percent: 1, resets: nil, at: noon, week: 100, weekResets: noon.addingTimeInterval(86400)), costs: [1, 0, 0, 0, 0, 0, 0], now: noon)
+            check(BarView.statusWidth - 6 - BarView.width(r.facts) >= BarView.weekEnd + 10 && r.days.allSatisfy { width($0.name, BarView.gaugeFonts.label) <= 19 }, "\(l): Rückblick ist zu breit: \(BarView.width(r.facts)), \(r.days.map { width($0.name, BarView.gaugeFonts.label) })")
+        }
+        check(max(width(t.sound, .systemFont(ofSize: 13, weight: .medium)), width(t.soundInfo, .systemFont(ofSize: 11))) + 14 + width("▶ " + t.listen, pixel) + 22 + 74 <= SettingsPage.inner - 8, "\(l): neben dem Schalter für den Ton ist Platz zum Anhören")
 
         // Pixelschrift: jeder Buchstabe ist da, und neben Tasse und Ring ist Platz
         for s in [t.weekPixels, t.leftPixels] + t.shortDays.map({ t.untilPixels + " " + $0 }) {
@@ -1588,7 +1610,7 @@ func languages(to dir: String) {
         var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date()); s.activity = .tool; s.tool = "Read"; s.kind = .liest; s.file = "forecast.ts"; s.workStart = Date(timeIntervalSince1970: 1000)
         let b = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), tray = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
         for v in [b, tray] { v.outfit = Outfit(look: .klassik); v.frozen = 1.05 }
-        b.now = { Date(timeIntervalSince1970: 1065) }; b.gauges = gauges; b.meadow = 0.6; b.show(.status(s, .liest, project: "Weather station")); tray.inside = .week; tray.week = Week(part: 0.42, gone: 0.3, until: 1)
+        b.now = { Date(timeIntervalSince1970: 1065) }; b.gauges = gauges; b.filled = 0.6; b.show(.status(s, .liest, project: "Weather station")); tray.inside = .week; tray.week = Week(part: 0.42, gone: 0.3, until: 1)
         b.slices = Slice.context(used: 112_000, size: 200_000, compact: 167_000, parts: ContextParts(system: 11_000, tools: 15_000, services: 21_000, skills: 6_000))
         b.limitParts = Gauge.limitParts(PlanLimit.Value(percent: 24, resets: late, at: late.addingTimeInterval(-60), week: 42), .init(chat: 13, agents: 7, others: 4), now: late.addingTimeInterval(-30))
         b.page = .context; save(b, "kontext"); b.page = .limit; save(b, "limit"); b.page = .pet
@@ -1611,6 +1633,277 @@ func languages(to dir: String) {
     }
     UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
 }
+/// Was nach einer Antwort zu sehen ist: Karte, Rückblick, vergessene Server und der Ton.
+func afterwards(to dir: String) {
+    Language.current = .de
+    // MARK: Testläufe lesen
+    for (what, output, want) in [
+        ("jest", "Test Suites: 1 failed, 3 passed, 4 total\nTests:       2 failed, 1 skipped, 214 passed, 217 total\nSnapshots:   5 passed, 5 total\nTime:        3.1 s", (214, 2)),
+        ("vitest", " Test Files  2 passed (2)\n      Tests  31 passed (31)\n   Duration  1.2s", (31, 0)),
+        ("vitest in Farbe", " Test Files  2 passed (2)\n \u{1B}[2m     Tests \u{1B}[22m \u{1B}[1m\u{1B}[32m31 passed\u{1B}[39m\u{1B}[22m (31)", (31, 0)),
+        ("pytest", "tests/test_a.py ..F [100%]\n=== 1 failed, 40 passed, 2 warnings in 0.52s ===", (40, 1)),
+        ("pytest kurz", "40 passed in 0.5s", (40, 0)),
+        ("mocha", "  12 passing (30ms)\n  2 failing\n", (12, 2)),
+        ("cargo", "running 12 tests\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n   Doc-tests x\ntest result: FAILED. 3 passed; 1 failed; 0 ignored", (15, 1)),
+        ("XCTest", "Test Suite 'A' passed.\n\t Executed 5 tests, with 1 failure (0 unexpected) in 0.1 (0.2) seconds\nTest Suite 'All tests' failed.\n\t Executed 18 tests, with 2 tests skipped and 3 failures (0 unexpected) in 0.4 (0.5) seconds", (15, 3)),
+        ("XCTest, ein Test scheitert dreimal", "\t Executed 1 test, with 3 failures (0 unexpected) in 0.1 (0.2) seconds", (0, 1)),
+        ("XCTest und Swift Testing", "\t Executed 1 test, with 0 failures (0 unexpected) in 0.1 (0.2) seconds\n✔ Test run with 7 tests in 2 suites passed after 0.02 seconds.", (8, 0)),
+        ("Swift Testing", "✘ Test run with 7 tests failed after 0.02 seconds with 2 issues.", (5, 2)),
+        ("node", "# tests 9\n# suites 0\n# pass 8\n# fail 1\n# cancelled 0", (8, 1)),
+        ("node neu", "ℹ tests 3\nℹ pass 3\nℹ fail 0", (3, 0)),
+        ("go", "=== RUN   TestA\n--- PASS: TestA (0.00s)\n=== RUN   TestB\n    --- FAIL: TestB/x (0.00s)\nFAIL", (1, 1)),
+        ("rspec", "Finished in 0.1 seconds\n22 examples, 1 failure, 1 pending", (21, 1)),
+        ("maven", "[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0\n[INFO] Tests run: 10, Failures: 1, Errors: 1, Skipped: 0", (8, 2)),
+        ("unittest", "Ran 6 tests in 0.004s\n\nOK", (6, 0)),
+        ("unittest rot", "Ran 6 tests in 0.004s\n\nFAILED (failures=1, errors=2)", (3, 3)),
+        ("unittest nur Fehler", "Ran 6 tests in 0.004s\n\nFAILED (errors=2)", (4, 2)),
+        ("phpunit", "Tests: 9, Assertions: 20, Failures: 2.", (7, 2)), ("phpunit gut", "OK (9 tests, 20 assertions)", (9, 0)),
+        ("dotnet", "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12", (12, 0)),
+        ("dieses Projekt", "Alle 6451 Prüfungen bestanden", (6451, 0)), ("dieses Projekt rot", "8 von 2330 Prüfungen fehlgeschlagen", (2322, 8))] as [(String, String, (Int, Int))] {
+        let n = TestCount(output)
+        check(n == TestCount(passed: want.0, failed: want.1), "\(what): \(n.map { "\($0.passed)/\($0.failed)" } ?? "nichts") statt \(want)")
+    }
+    for s in ["", "alles gut", "Compiling 12 files", "0 passed", "v1.2 passed review", "3 errors", "test 12", String(repeating: "x", count: 50_000)] { check(TestCount(s) == nil, "keine Testzahlen in „\(s.prefix(20))“") }
+
+    check(TestCount("Executed 5 tests, with 99999999999999999999999999 failures") == TestCount(passed: 0, failed: 5), "unsinnig große Zahlen stören nicht")
+    check(TestCount(String(repeating: "99999999999999999999 passed\n", count: 400)) != nil, "auch viele davon nicht")
+
+    // MARK: Mitzählen
+    let base = Date(timeIntervalSince1970: 4_000_000)
+    var t = base, s = Store(); s.now = { t }
+    func tell(_ name: String, _ tool: String? = nil, _ input: [String: Any] = [:], agent: String? = nil, sid: String = "s1", _ extra: [String: Any] = [:]) {
+        s.handle(event(name, sid, tool: tool, input: input, agent: agent, extra: extra.merging(["tool_use_id": "x"]) { $1 }), app: "-") { _ in }
+    }
+    var one: Session { s.sessions["s1"]! }
+    func patch(_ lines: [String]) -> [String: Any] { ["tool_response": ["structuredPatch": [["lines": lines]]]] }
+    tell("UserPromptSubmit"); t += 5
+    tell("PostToolUse", "Edit", ["file_path": "/p/a.swift"], patch(["+neu", "+neu", "-alt", " gleich"]))
+    tell("PostToolUse", "Edit", ["file_path": "/p/a.swift"], patch(["+neu"]))
+    tell("PostToolUse", "Write", ["file_path": "/p/b.swift"], ["tool_response": ["type": "create", "content": "1\n2\n3\n", "structuredPatch": []]])
+    tell("PostToolUse", "Write", ["file_path": "/private/tmp/x.swift"], ["tool_response": ["type": "create", "content": "1\n2\n3\n", "structuredPatch": []]])
+    tell("PostToolUse", "Edit", ["file_path": "/p/c.swift"], agent: "a1", patch(["-weg"]))
+    check(one.tally.files.count == 3 && one.tally.plus == 6 && one.tally.minus == 2, "Dateien und Zeilen, auch von Agents: \(one.tally)")
+    tell("PostToolUse", "Bash", ["command": "sed -i s/a/b/ d.txt"], ["tool_response": ["stdout": "", "stderr": "", "bashEditDiff": ["files": [], "moreFiles": 0, "changedFiles": ["d.txt", "/p/a.swift"], "changedLines": [["added": 4, "removed": 1], ["added": 1, "removed": 1]], "createdFiles": ["/p/e.txt"]]]])
+    check(one.tally.files.count == 5 && one.tally.plus == 11 && one.tally.minus == 4, "auch was ein Befehl geändert hat: \(one.tally)")
+    tell("PostToolUse", "Bash", ["command": "cat log.txt"], ["tool_response": ["stdout": "99 passed", "stderr": ""]]); check(one.tally.tests == nil, "nur Testbefehle zählen als Test")
+    tell("PostToolUseFailure", "Bash", ["command": "npm test"], ["error": "Exit code 1\nTests: 2 failed, 5 passed, 7 total"]); check(one.tally.tests == TestCount(passed: 5, failed: 2), "ein roter Lauf")
+    tell("PostToolUse", "Bash", ["command": "npm test"], ["tool_response": ["stdout": "Tests: 7 passed, 7 total", "stderr": ""]]); check(one.tally.tests == TestCount(passed: 7, failed: 0), "der letzte Lauf zählt")
+    let green = TestCount(passed: 7, failed: 0)
+    func testRun(_ event: String, _ command: String, _ about: String, _ out: String) -> TestCount? {
+        tell("PostToolUse", "Bash", ["command": "npm test"], ["tool_response": ["stdout": "7 passed", "stderr": ""]])
+        tell(event, "Bash", ["command": command, "description": about], event == "PostToolUse" ? ["tool_response": ["stdout": out, "stderr": ""]] : ["error": out])
+        return one.tally.tests
+    }
+    check(testRun("PostToolUseFailure", "npm test", "", "Exit code 1\nerror TS2304: Cannot find name 'x'") == nil && testRun("PostToolUse", "npm test 2>&1 | tail -5", "", "error TS2304") == nil && testRun("PostToolUseFailure", "./alles.sh", "Run the tests", "Exit code 2") == nil, "bricht ein Lauf ab, gilt die alte Zahl nicht mehr")
+    check(testRun("PostToolUse", "./probe.py", "Test the new regex", "ok") == green && testRun("PostToolUseFailure", "npm run lint", "", "Exit code 1") == green, "was kein Testlauf war, ändert nichts daran")
+    tell("PostToolUse", "Read", ["file_path": "/p/z.swift"]); tell("PostToolUse", "Edit", [:]); check(one.tally.files.count == 5, "Lesen zählt nicht, und ohne Pfad passiert nichts")
+
+    // MARK: Karte
+    func card(_ after: Double, limit: Int? = nil) -> Card? { Card.of(one, limit: limit, now: t + after) }
+    t = base + 725
+    check(card(0) == nil, "noch bei der Arbeit")
+    tell("Stop", nil, [:], ["last_assistant_message": "Fertig."])
+    check(card(1) == nil && one.reaction(t + 1) == .antwortet, "erst darf Claude ausreden")
+    check(card(2.3)?.title == "Fertig nach 12 min" && card(8.1) != nil && card(8.3) == nil, "dann sechs Sekunden lang")
+    check(card(3, limit: 9)?.facts == [Fact("Dateien", "5"), Fact("Zeilen", [.init(text: "+11", ink: .good), .init(text: "−4", ink: .bad)]), Fact("Tests", "7 ✓", .good), Fact("Limit", "+9 %", .gold)], "alles auf der Karte: \(card(3, limit: 9)!.facts)")
+    check(card(3)?.facts.count == 3 && card(3, limit: 0)?.facts.count == 3, "ohne Anstieg kein Limit")
+    let resting = one
+    tell("UserPromptSubmit", nil, [:], ["prompt": "<task-notification>fertig</task-notification>"]); check(one.tally == resting.tally, "eine Meldung aus dem Hintergrund fängt nicht von vorn an")
+    tell("Stop"); tell("UserPromptSubmit", nil, [:], ["prompt": "weiter"]); check(one.tally == Tally(), "eine neue Nachricht schon")
+    tell("PostToolUse", "Edit", ["file_path": "/p/a.swift"], patch(["-alt"])); tell("Stop"); s.markSeen("s1"); check(one.tally.files.count == 1 && one.workStart == nil, "angesehen")
+    tell("UserPromptSubmit", nil, [:], ["prompt": "<task-notification>fertig</task-notification>"]); check(one.tally == Tally() && one.workStart == t, "meldet sich danach noch etwas, beginnt mit der Uhr auch das Zählen neu")
+    tell("Stop"); tell("UserPromptSubmit", nil, [:], ["prompt": "weiter"])
+    t += 10; tell("PostToolUse", "Edit", ["file_path": "/p/a.swift"], patch(["-alt"])); tell("Stop"); check(card(0.1) == nil && Card.span(one) == nil, "nach 10 Sekunden lohnt keine Karte")
+    tell("UserPromptSubmit"); t += 30; tell("Stop"); check(Card.span(one) != nil && card(0.1) == nil && card(0.1, limit: 2)?.facts.count == 1, "nichts geändert: keine Karte, außer das Limit ist gestiegen")
+    tell("UserPromptSubmit"); t += 30; tell("PostToolUse", "Edit", ["file_path": "/p/a.swift"], patch(["-alt"]))
+    tell("Stop", nil, [:], ["background_tasks": [["id": "b", "type": "shell", "status": "running", "command": "npm run build"]]]); check(card(1) == nil, "läuft noch etwas, ist es nicht fertig")
+    tell("Stop", nil, [:], ["background_tasks": []]); check(card(1)?.facts == [Fact("Dateien", "1"), Fact("Zeilen", "−1", .bad)], "nur gelöscht")
+    tell("UserPromptSubmit"); t += 30; tell("StopFailure", nil, [:], ["error": "x"]); check(card(1, limit: 5) == nil, "abgebrochen ist nicht fertig")
+    typealias V = PlanLimit.Value
+    let end = base + 7200
+    func at(_ p: Double, _ s: Double, _ r: Date? = nil) -> V { V(percent: p, resets: r ?? end, at: base + s) }
+    func rise(_ a: V?, _ b: V?) -> Int? { Card.rise(from: a, to: b, begin: base + 100, end: base + 800) }
+    check(rise(at(40, 0), at(49.4, 810)) == 9 && rise(at(40, 0), at(49, 750)) == 9 && rise(at(40, 0), at(40.3, 810)) == nil, "Anstieg des Limits")
+    check(rise(at(40, 0), at(3, 810, end + 18000)) == nil && rise(at(40, -800), at(49, 810)) == 9 && rise(at(40, -1000), at(49, 810)) == nil && rise(at(40, 0), at(49, 300)) == nil && rise(nil, at(4, 810)) == nil && rise(at(4, 0), nil) == nil, "neues Fenster oder alte Werte: keine Angabe")
+
+    // MARK: Server
+    s = Store(); s.now = { t }; t = base
+    func running(_ list: [(String, String)]) -> [String: Any] { ["background_tasks": list.map { ["id": $0.0, "type": "shell", "status": "running", "command": $0.1, "description": ""] }] }
+    func preview(_ id: String, _ port: Int) -> [String: Any] { ["tool_response": [["type": "text", "text": "{\n  \"serverId\": \"\(id)\",\n  \"port\": \(port),\n  \"name\": \"web\",\n  \"reused\": false\n}\nServer started"]]] }
+    var ids: [String] { s.servers.map(\.id) }
+    tell("UserPromptSubmit"); tell("PostToolUse", "Bash", ["command": "npm run dev"], ["tool_response": ["stdout": "", "backgroundTaskId": "b1"]])
+    tell("PostToolUse", "Bash", ["command": "npm run build"], ["tool_response": ["stdout": "", "backgroundTaskId": "b2"]]); check(ids == ["b1"], "nur Server, kein Bau: \(ids)")
+    t += 60; tell("Stop", nil, [:], running([("b1", "npm run dev"), ("b3", "python3 -m http.server 8000"), ("b2", "npm run build")])); check(ids == ["b1", "b3"] && s.servers[0].since == base, "die Startzeit bleibt: \(ids)")
+    tell("Stop", nil, [:], running([("b3", "python3 -m http.server 8000")])); check(ids == ["b3"], "beendete verschwinden")
+    tell("PostToolUse", "TaskStop", ["task_id": "b3"]); check(ids.isEmpty, "von Claude gestoppt")
+    tell("PostToolUse", "mcp__Claude_Browser__preview_start", ["name": "web"], preview("p1", 3000)); check(ids == ["p1"] && s.servers[0].port == 3000, "Vorschau der Claude-App")
+    tell("PostToolUse", "mcp__Claude_Browser__preview_start", ["name": "web"], preview("p1", 3000)); check(ids == ["p1"], "derselbe Server zählt einmal")
+    tell("PostToolUse", "mcp__Claude_Browser__preview_start", ["url": "https://example.com"], ["tool_response": [["type": "text", "text": "Opened tab 4"]]]); check(ids == ["p1"], "eine geöffnete Seite ist kein Server")
+    tell("Stop", nil, [:], running([])); check(ids == ["p1"], "steht nie in der Liste der Hintergrundaufgaben und bleibt trotzdem")
+    s.checkServers { _ in false }; check(ids == ["p1"], "eben gestartet, der Port darf noch fehlen")
+    t += 90; s.checkServers { $0 == 3000 }; check(ids == ["p1"], "Port belegt: läuft"); s.checkServers { _ in false }; check(ids.isEmpty, "Port frei: läuft nicht mehr")
+    tell("PostToolUse", "mcp__Claude_Browser__preview_start", ["name": "web"], preview("p2", 3001)); tell("PostToolUse", "mcp__Claude_Browser__preview_stop", ["serverId": "p2"]); check(ids.isEmpty, "Vorschau gestoppt")
+    tell("PostToolUse", "mcp__Claude_Browser__preview_start", ["name": "web"], preview("p3", 3000)); t += 5400; tell("PostToolUse", "mcp__Claude_Browser__preview_start", ["name": "web"], preview("p4", 3000)); check(ids == ["p4"] && s.servers[0].since == t, "neu gestartet auf demselben Port: Die Zeit beginnt von vorn")
+    tell("PostToolUse", "Bash", ["command": "npm run dev"], ["tool_response": ["backgroundTaskId": "b5"]]); t += 13 * 3600; s.tidy(); check(ids == ["p4"], "eine Sitzung, die ohne Abschied endet, hinterlässt keinen Server"); s.forgetServers()
+    func isServer(_ command: String, _ about: String) -> Bool { Classify.isServer(["type": "shell", "command": command, "description": about]) }
+    check(isServer("npm run dev", "Build and start the dev server") && isServer("docker compose up", "Create the containers") && isServer("npx serve dist", "Serve the build"), "ein Server bleibt einer, auch wenn die Beschreibung mit etwas anderem anfängt")
+    check(!isServer("cargo run --release", "Compute the statistics") && !isServer("vite build", "Build for production") && !isServer("open a.html", "Render the page") && !isServer("npm run build", "Build and start"), "eine lange Rechnung oder ein Bau ist keiner")
+    tell("PostToolUse", "Bash", ["command": "npm run dev"], ["tool_response": ["backgroundTaskId": "b4"]]); tell("SessionEnd"); check(ids.isEmpty, "mit der Sitzung enden auch ihre Server")
+    check(Server.preview("x") == nil && Server.preview(nil) == nil && Server.preview("\"serverId\": \"a\", \"port\": 99999") == nil, "Unsinn wird übergangen")
+    func server(_ id: String, _ hours: Double) -> Server { Server(id: id, session: id, cwd: "/x", since: base - hours * 3600) }
+    func hint(_ all: [Server], _ shown: String?) -> String { Server.hint(all, shown: shown, now: base) { "Projekt " + $0.id }.map { $0.title + "|" + $0.rest } ?? "-" }
+    check(hint([server("a", 0.99)], "a") == "-" && hint([server("a", 1)], "a") == "Server läuft|seit 1 Std." && hint([], "a") == "-", "erst nach einer Stunde")
+    check(hint([server("a", 1.5), server("b", 5.9)], "a") == "Server läuft|seit 1 Std." && hint([server("a", 1.5), server("b", 5.9)], "c") == "Projekt b|Server seit 5 Std.", "der eigene zuerst, sonst der älteste mit Namen")
+    // Ein echter Port auf diesem Mac, nur für andere Programme auf diesem Mac offen
+    for wide in [false, true] {
+        let sock = socket(AF_INET, SOCK_STREAM, 0); var a = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        a.sin_len = UInt8(size); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = in_addr_t(wide ? 0 : 0x7F00_0001).bigEndian
+        _ = withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { p in _ = Darwin.bind(sock, p, size); return getsockname(sock, p, &size) } }
+        let port = Int(UInt16(bigEndian: a.sin_port))
+        if !wide { listen(sock, 1) }       // Nach außen offen wird hier nichts.
+        check(port > 0 && Server.listens(port), "Port \(port) ist belegt"); close(sock); check(!Server.listens(port), "Port \(port) ist wieder frei")
+    }
+
+    // MARK: Ton
+    var c = Chime()
+    func rings(_ after: Double, _ w: [(String, Double, Bool)]) -> Bool { c.rings(w.map { (id: $0.0, since: base + $0.1, away: $0.2) }, now: base + after) }
+    check(!rings(0.5, [("a", 0, true)]) && rings(1.1, [("a", 0, true)]) && !rings(2, [("a", 0, true)]) && !rings(900, [("a", 0, true)]), "einmal, nach einer Sekunde")
+    check(!rings(901, []) && rings(910, [("a", 905, true)]), "beim nächsten Mal wieder")
+    check(!rings(911.5, [("a", 905, true), ("b", 910, true)]) && !rings(920, [("a", 905, true), ("b", 910, true)]), "zwei kurz nacheinander: ein Ton")
+    check(!rings(931, [("c", 929, false)]) && !rings(940, [("c", 929, true)]), "du hast es schon gesehen, dann bleibt es still")
+    check(!rings(941, []) && !rings(941.2, [("d", 941, true)]) && !rings(941.6, []), "schnell erledigt: kein Ton")
+    check(NSSound(named: "Glass") != nil, "der Ton ist auf diesem Mac da")
+
+    // MARK: Rückblick
+    var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int = 0) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))! }
+    let now = date(2026, 12, 24, 15), v = V(percent: 40, resets: nil, at: now, week: 43, weekResets: date(2026, 12, 28, 1))
+    let edges = Review.edges(v, now: now, calendar: calendar)
+    check(edges.count == 8 && edges[0] == date(2026, 12, 21, 1) && edges[7] == date(2026, 12, 28, 1), "sieben Tage bis zum Zurücksetzen")
+    check(Review.edges(v, now: date(2026, 12, 29, 9), calendar: calendar)[0] == date(2026, 12, 28, 1) && Review.edges(nil, now: now, calendar: calendar) == (18...25).map { date(2026, 12, $0, 0) }, "alte Angabe rückt weiter, ohne Angabe die letzten sieben Tage")
+    let early = Review.edges(V(percent: 40, resets: nil, at: now, weekResets: date(2026, 12, 28, 0, 59)), now: now, calendar: calendar)
+    check(early != edges && Review.same(early, edges) && !Review.same(edges, Review.edges(nil, now: now, calendar: calendar)) && !Review.same(edges, Array(edges.dropLast())), "0:59 statt 1:00 Uhr ist dieselbe Woche")
+    let spring = Review.edges(V(percent: 1, resets: nil, at: now, weekResets: date(2026, 3, 31, 1)), now: date(2026, 3, 28, 12), calendar: calendar)
+    check(spring.allSatisfy { calendar.component(.hour, from: $0) == 1 } && Set(spring.map { calendar.component(.day, from: $0) }).count == 8, "auch wenn die Uhr umgestellt wird")
+    let r = Review.of(v, costs: [2, 8, 4, 1, 0, 0, 0], now: now, calendar: calendar)
+    check(r.days.map(\.name) == ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] && r.days.map(\.part) == [0.25, 1, 0.5, 0.125, nil, nil, nil] && r.days.map(\.today) == [false, false, false, true, false, false, false], "Balken: \(r.days)")
+    check(r.facts == [Fact("diese Woche", "43 %"), Fact("stärkster Tag", "Dienstag"), Fact("neu ab", "Mo 1:00")], "daneben: \(r.facts)")
+    let empty = Review.of(nil, costs: nil, now: now, calendar: calendar), quiet = Review.of(v, costs: Array(repeating: 0, count: 7), now: now, calendar: calendar)
+    check(empty.facts.map { $0.parts[0].text } == ["–", "–"] && empty.days.allSatisfy { $0.part == nil } && empty.days[6].today, "noch nichts bekannt")
+    check(quiet.facts[1].parts[0].text == "–" && quiet.days.map(\.part) == [0, 0, 0, 0, nil, nil, nil], "eine Woche ohne Claude")
+    // Die Balken kommen aus den Protokollen auf diesem Mac
+    let root = NSTemporaryDirectory() + "touchpet-woche-" + UUID().uuidString, fm = FileManager.default; defer { try? fm.removeItem(atPath: root) }
+    let stamp = ISO8601DateFormatter(); stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let today = Date(), days = (0...7).map { today.addingTimeInterval(Double($0 - 6) * 86400 - 3600) }
+    func answer(_ id: String, _ day: Int, _ out: Int) -> String { #"{"type":"assistant","timestamp":"\#(stamp.string(from: days[day].addingTimeInterval(1800)))","message":{"id":"\#(id)","model":"claude-opus-5-6","usage":{"input_tokens":0,"output_tokens":\#(out)}}}"# + "\n" }
+    for (file, text) in [("p/\(UUID().uuidString.lowercased())", answer("a", 0, 100) + answer("b", 2, 300)), ("q/\(UUID().uuidString.lowercased())", answer("b", 2, 300) + answer("c", 6, 50))] {
+        try! fm.createDirectory(atPath: root + "/" + (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true); try! text.write(toFile: "\(root)/\(file).jsonl", atomically: true, encoding: .utf8)
+    }
+    let log = SpendingLog(root: root); check(log.split(at: days) == [2000, 0, 6000, 0, 0, 0, 1000], "Verbrauch je Tag, Kopien nur einmal: \(log.split(at: days))")
+    let late = SpendingLog(root: root); check(late.split(at: Array(days[1...])) == [0, 6000, 0, 0, 0, 1000] && late.split(at: days) == [2000, 0, 6000, 0, 0, 0, 1000] && late.split(at: days) == log.split(at: days), "ein früherer Anfang wird nachgelesen")
+
+    // MARK: Auf der Leiste
+    var done = Session(id: "s", since: base, updated: base); done.activity = .done; done.workStart = base - 720
+    func bar(_ f: (BarView) -> Void = { _ in }) -> BarView {
+        let b = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)); b.outfit = Outfit(look: .klassik); b.frozen = 1.05; b.now = { base + 3 }
+        b.gauges = [.context(used: 250_000, size: 1_000_000, compact: 367_000), .limit(V(percent: 40, resets: end, at: base), now: base)]; b.show(.status(done, .geschafft, project: "Wetterstation")); f(b); return b
+    }
+    func hit(_ b: BarView, _ x: CGFloat) -> Action? { b.zones.first { $0.rect.insetBy(dx: -3, dy: -10).contains(CGPoint(x: x, y: 15)) }?.action }
+    func photo(_ v: NSView, _ name: String) -> Data { let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); let d = r.representation(using: .png, properties: [:])!; try! d.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")); return d }
+    let facts = Card(title: "Fertig nach 12 min", facts: [Fact("Dateien", "8"), Fact("Zeilen", [.init(text: "+137", ink: .good), .init(text: "−42", ink: .bad)]), Fact("Tests", "214 ✓", .good), Fact("Limit", "+9 %", .gold)])
+    let b = bar(), plain = photo(b, "danach-0-vorher")
+    b.card = facts; check(b.titles! == ("Fertig nach 12 min", "Wetterstation") && hit(b, 30) == .pet && [200, 400, 600].allSatisfy { hit(b, $0) == .show(.chats) }, "Karte: Tier und Chats bleiben antippbar")
+    check(photo(b, "danach-1-karte") != plain, "Karte zu sehen"); b.card = nil; check(photo(b, "danach-2-nachher") == plain, "danach ist alles wie vorher")
+    b.pause = end; b.card = facts; check(b.titles!.title != facts.title, "ist das Limit leer, geht das vor"); b.pause = nil; b.card = nil
+    b.server = .init(title: "Server läuft", rest: "seit 2 Std."); check(photo(b, "danach-3-server") != plain && hit(b, 400) == .show(.context) && hit(b, 300) == .show(.chats), "Server: die Anzeigen bleiben antippbar")
+    b.card = facts; let both = photo(b, "danach-4-beides"); b.server = nil; check(photo(b, "danach-1-karte") == both, "die Karte geht vor"); b.card = nil
+    b.review = r; var pages: [BarView.Page] = []; b.onPage = { pages.append(b.page) }
+    b.perform(.show(.week)); check(b.visiblePage == .week && [5, 20, 34].allSatisfy { hit(b, $0) == .show(.pet) } && [60, 300, 600].allSatisfy { hit(b, $0) == nil } && b.nextFrame == 0.1, "im Rückblick wirkt nur der Pfeil")
+    let seen = photo(b, "danach-5-woche"), copy = bar(); copy.follow(b); copy.review = Review(); _ = photo(copy, "danach-6-leer"); copy.follow(b); check(copy.page == .week && copy.review == r && !seen.isEmpty, "die Vorschau zeigt dasselbe")
+    b.perform(.show(.pet)); check(pages == [.week, .pet], "hin und zurück"); b.stayTime = 0.2; b.perform(.show(.week)); RunLoop.main.run(until: Date() + 0.5); check(b.page == .pet, "geht von selbst zurück")
+}
+
+/// Die Hintergründe: Sie füllen sich, bewegen sich, laufen am Rand aus und stören die Schrift nicht.
+func worlds(to dir: String) {
+    // MARK: Uhren
+    func beat(_ v: AnimatedView) { v.blowOn(); usleep(60_000); v.blowOn() }
+    for (ultra, plans) in [(true, true), (false, true), (false, false)] {
+        let b = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30)); b.ultracode = ultra; b.plans = plans; b.filled = ultra ? nil : 0.8; b.setReaction(.plant); beat(b)
+        check(b.growth.clock > 0.04, "die Uhr der Welt läuft, Ultracode \(ultra), Planmodus \(plans): \(b.growth.clock)")
+        if ultra { check(b.weather.clock > 0.04, "und das Gewitter dahinter auch") }
+    }
+    do {
+        let bar = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30)), small = TrayView(frame: NSRect(origin: .zero, size: TrayView.size)), copy = PreviewStrip()
+        bar.filled = 0.9; bar.world = .winter; bar.setReaction(.plant); copy.mirror(bar, small); beat(copy.bar)
+        let before = copy.bar.growth.part; copy.mirror(bar, small); check(before > 0 && copy.bar.growth.part == before, "die Vorschau wächst weiter")
+        bar.startEmpty(); bar.world = .wasser; copy.mirror(bar, small); check(copy.bar.growth.part == 0, "und fängt mit der Leiste zusammen leer an")
+    }
+    let lin = (0..<256).map { v -> Double in let x = Double(v) / 255; return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+    func light(_ d: [UInt8], _ x: Int, _ y: Int) -> Double { let i = y * 4928 + x * 4; return 0.2126 * lin[Int(d[i])] + 0.7152 * lin[Int(d[i + 1])] + 0.0722 * lin[Int(d[i + 2])] }
+    func canvas(_ f: (CGContext) -> Void) -> [UInt8] {
+        let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 1232, height: 60)); c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        f(c); return [UInt8](Data(bytes: c.data!, count: 4928 * 60))
+    }
+    let full = CGRect(x: 0, y: 0, width: 616, height: 30)
+    let scenes: [(String, (CGContext, Growth, Look, CGFloat) -> Void)] = [World.winter, .wasser, .weltraum, .stadt].map { w in (w.rawValue, { c, g, l, fade in Scenery.draw(w, c, full, g, look: l, texts: [62...250, 356...616], fade: fade) }) }
+        + [("bauplan", { c, g, l, fade in Scenery.blueprint(c, full, g, look: l, texts: [62...250, 356...616], fade: fade) })]
+    // Die dunkelste Schrift, die dort steht: Status, darüber Namen der Anzeigen
+    let inks: [(Double, StrideTo<Int>, StrideTo<Int>)] = [(0.51, stride(from: 126, to: 498, by: 2), stride(from: 4, to: 30, by: 2)), (0.71, stride(from: 126, to: 498, by: 2), stride(from: 32, to: 54, by: 2)), (0.60, stride(from: 714, to: 1230, by: 2), stride(from: 6, to: 32, by: 2))]
+    for (name, draw) in scenes {
+        for l in Look.allCases {
+            var worst = 99.0
+            for p in [0, 0.5, 1] as [CGFloat] { for t in [2.0, 9.5, 17] {
+                let d = canvas { draw($0, Growth(part: p, clock: t), l, 0) }
+                for (ink, xs, ys) in inks { for x in xs { for y in ys { worst = min(worst, (ink + 0.05) / (light(d, x, y) + 0.05)) } } }
+            } }
+            check(worst > 4.5, "\(name), \(l.rawValue): Schrift gut lesbar (\(worst))")
+            func at(_ t: Double, _ p: CGFloat) -> [UInt8] { canvas { draw($0, Growth(part: p, clock: t), l, 0) } }
+            check(at(2, 1) != at(2.6, 1) && at(2, 0.5) == at(2, 0.5), "\(name), \(l.rawValue): bewegt sich, sonst bleibt alles gleich")
+        }
+        for t in [3.0, 8, 13] { let d = canvas { draw($0, Growth(part: 1, clock: t), .klassik, 26) }; check((0..<60).allSatisfy { light(d, 0, $0) < 0.01 && light(d, 1231, $0) < 0.01 }, "\(name): Ränder laufen in Schwarz aus") }
+        if let world = World(rawValue: name) {
+            // Ohne Text davor, wie neben dem Tier und im kleinen Fenster
+            let steps = [0, 0.2, 0.4, 0.6, 0.8, 1].map { p in canvas { Scenery.draw(world, $0, full, Growth(part: p, clock: 5), look: .klassik) } }
+            func gap(_ a: [UInt8], _ b: [UInt8], _ i: Int) -> Int { abs(Int(a[i]) - Int(b[i])) }
+            func moved(_ a: [UInt8], _ b: [UInt8]) -> Int { var n = 0; for i in stride(from: 0, to: a.count, by: 4) where gap(a, b, i) + gap(a, b, i + 1) + gap(a, b, i + 2) > 24 { n += 1 }; return n }
+            let changed: [Int] = zip(steps, steps.dropFirst()).map { moved($0, $1) }
+            check(changed.allSatisfy { $0 > 700 }, "\(name): jede Stufe ist zu sehen: \(changed)")
+        }
+    }
+    // Auf der Leiste: Um jeden Buchstaben liegt ein dunkler Rand, und bei Fragen bleibt es hinter dem Text ruhig
+    func bar(_ w: World, _ l: Look, _ t: Double, plans: Bool = false, ultra: Bool = false, ask: Bool = false) -> [UInt8] {
+        let v = BarView(frame: full); v.now = { Date(timeIntervalSince1970: 1125) }; v.outfit = Outfit(look: l); v.world = w; v.filled = w == .schwarz ? nil : 1; v.plans = plans; v.ultracode = ultra; v.frozen = t
+        v.gauges = [Gauge(label: "Kontext", value: "268k / 1M", part: 0.268), Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29)]
+        var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date(timeIntervalSince1970: 1000)); s.activity = .tool; s.file = "Zz 1247 Datei.swift"; s.workStart = s.since
+        v.show(ask ? .ask(Ask(session: "s", agent: nil, tool: "Bash", input: ["command": "npm test"], created: Date(), reply: { _ in }), project: "Wetterstation") : .status(s, .aendert, project: "Wetterstation")); v.frozen = t
+        return canvas { c in NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true); v.draw(v.bounds); NSGraphicsContext.restoreGraphicsState() }
+    }
+    for l in Look.allCases {
+        let bare = bar(.schwarz, l, 1.05)
+        for (w, plans, ultra) in [(.winter, false, false), (.wasser, false, false), (.weltraum, false, false), (.stadt, false, false), (.schwarz, true, false), (.schwarz, true, true)] as [(World, Bool, Bool)] {
+            let name = plans ? ultra ? "Bauplan über Ultracode" : "Bauplan" : w.rawValue
+            for t in [1.05, 8, 15.5] {
+                let d = bar(w, l, t, plans: plans, ultra: ultra)
+                var beside = 0, bright = 0
+                for (xs, ys) in [(714..<1222, 6..<34), (122..<480, 4..<30), (122..<480, 34..<56)] {
+                    for y in ys { for x in xs where light(bare, x, y) < 0.002 && [(-1, 0), (1, 0), (0, -1), (0, 1)].contains(where: { light(bare, x + $0.0, y + $0.1) > 0.45 }) { beside += 1; if light(d, x, y) > 0.18 { bright += 1 } } }
+                }
+                check(beside > 600 && bright * 50 < beside, "\(name), \(l.rawValue), \(t) s: \(bright) von \(beside) Punkten neben der Schrift sind hell")
+            }
+            let q = bar(w, l, 8, plans: plans, ultra: ultra, ask: true); var top = 0.0; for x in stride(from: 200, to: 420, by: 1) { for y in 0..<60 where light(bar0(l), x, y) < 0.002 { top = max(top, light(q, x, y)) } }
+            check(top < (ultra ? 0.2 : 0.12), "\(name), \(l.rawValue): bei Fragen ruhig hinter dem Text (\(top))")
+        }
+    }
+    func bar0(_ l: Look) -> [UInt8] { if asks[l] == nil { asks[l] = bar(.schwarz, l, 8, ask: true) }; return asks[l]! }
+    // Eine andere Welt oder der Bauplan fordert gleich ein neues Bild an, und das kleine Fenster zieht mit
+    let small = TrayView(frame: NSRect(origin: .zero, size: TrayView.size)); small.outfit = Outfit(look: .klassik); small.frozen = 1.05
+    func tray(_ w: World, _ plans: Bool = false) -> Data { small.world = w; small.filled = w == .schwarz ? nil : 0.8; small.plans = plans; let r = small.bitmapImageRepForCachingDisplay(in: small.bounds)!; small.cacheDisplay(in: small.bounds, to: r); return r.tiffRepresentation! }
+    let all = World.allCases.map { tray($0) } + [tray(.schwarz, true)]; check(Set(all).count == 7, "sieben verschiedene kleine Fenster: \(Set(all).count)")
+    for (n, w) in World.allCases.enumerated() { try! NSBitmapImageRep(data: tray(w))!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/welt-klein-\(n).png")) }
+}
+private var asks: [Look: [UInt8]] = [:]
+
 private extension Texts { func clock5(_ hour: Int) -> String { clock(hour, 5) } }
 
 @main struct Main {
@@ -1628,6 +1921,8 @@ private extension Texts { func clock5(_ hour: Int) -> String { clock(hour, 5) } 
         chatsAndSteps(to: CommandLine.arguments[2])
         tour(to: CommandLine.arguments[2])
         languages(to: CommandLine.arguments[2])
+        afterwards(to: CommandLine.arguments[2])
+        worlds(to: CommandLine.arguments[2])
         print(failures == 0 ? "Alle \(count) Prüfungen bestanden" : "\(failures) von \(count) Prüfungen fehlgeschlagen")
         exit(failures == 0 ? 0 : 1)
     }

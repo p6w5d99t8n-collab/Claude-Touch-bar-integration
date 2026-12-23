@@ -45,7 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private var share: (id: String, at: Date, value: SpendingLog.Share)?
     private var emptyUntil: Date?, partyUntil = Date.distantPast    // 5-Stunden-Limit: leer bis, gefeiert bis
     private var partsAt = Date.distantPast, partsFor: String?, sharing = false
-    private var growth: Date?                    // Vorführung: Die Wiese wächst von kahl bis voll
+    private let weekLog = SpendingLog(), weekReading = DispatchQueue(label: "touchpet.woche", qos: .utility)      // das Protokoll nur auf dieser Warteschlange
+    private var weekCosts: (edges: [Date], at: Date, value: [Double])?, weekBusy = false
+    private var limitBefore: [String: PlanLimit.Value] = [:]    // Stand, als du die letzte Nachricht abgeschickt hast
+    private var chime = Chime()
+    private var growth: Date?                    // Vorführung: Die Welt füllt sich von leer bis voll
     private var storm: Date?                     // Vorführung: Ultracode-Welt mit immer mehr Agents
     private var demo: Int?              // läuft gerade die Vorführung?
     private var tour: Tour?, tourFrame: Tour.Frame?, tourTimer: Timer?      // Vorführung der Neuerungen
@@ -98,6 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         PrivateTouchBar.setPresence(trayID, true)
         refreshDesk()
         refreshLimit(olderThan: 60)
+        // Beim ersten Mal dauert das Lesen einer ganzen Woche ein paar Sekunden. Später ist der Rückblick dann sofort da.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in if self?.awake == true { self?.refreshWeek() } }
         let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.everyFiveSeconds() }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
@@ -113,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let cut = tour != nil
         dropTour()
         choosing = false
+        store.forgetServers()
         tick?.invalidate()
         pending?.invalidate()
         if open != .none { PrivateTouchBar.minimize(bar(open)) }
@@ -154,10 +161,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         switch event["hook_event_name"] as? String {
         case "UserPromptSubmit":
             prompted = (sid, Date())
+            if !Classify.isNews(event["prompt"] as? String ?? "") { limitBefore[sid] = limit.value }
             flash(sid, seconds: 4)
             if Classify.asksForUltracode(event["prompt"] as? String ?? "") { rock() }
         case "Stop", "StopFailure":
-            flash(sid, seconds: 6)
+            // Bleibt lang genug offen, dass auch die Karte zu Ende gezeigt wird.
+            flash(sid, seconds: max(6, store.sessions[sid].flatMap(Card.span)?.to.timeIntervalSinceNow ?? 0))
             // Ging es wegen des Limits nicht weiter, soll die Pause gleich zu sehen sein.
             let stuck = event["hook_event_name"] as? String == "StopFailure" && store.sessions[sid]?.failure == .limit
             if Settings.asksAfterAnswer || stuck { refreshLimit(olderThan: stuck ? 30 : LimitPace.shortest) }
@@ -266,6 +275,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusView.limitParts = Gauge.limitParts(limit.value, share?.id == shown?.id ? share?.value : nil, now: Date(), every: limitEvery, ahead: limit.ahead)
     }
 
+    /// Rechnet aus, was jeder Tag der Woche verbraucht hat; höchstens einmal pro Minute, oder wenn eine neue Woche beginnt.
+    private func refreshWeek() {
+        var edges = Review.edges(limit.value, now: Date())
+        guard !weekBusy else { return }
+        if let old = weekCosts, Review.same(old.edges, edges) {
+            guard Date().timeIntervalSince(old.at) > 60 else { return }
+            edges = old.edges       // sonst läse das Protokoll wegen einer Minute alles neu
+        }
+        weekBusy = true
+        // Du hast gerade getippt und wartest darauf: mit Vorrang.
+        weekReading.async(qos: statusView.page == .week ? .userInitiated : .utility, flags: .enforceQoS) { [weak self] in
+            guard let self else { return }
+            let value = self.weekLog.split(at: edges)
+            DispatchQueue.main.async {
+                self.weekBusy = false
+                self.weekCosts = (edges, Date(), value)
+                self.showWeek()
+                self.showPage()
+            }
+        }
+    }
+
+    private func showWeek() {
+        guard statusView.page == .week, tour == nil else { return }
+        // Alte Zahlen gelten nur, wenn sie zu denselben Tagen gehören.
+        let edges = Review.edges(limit.value, now: Date()), costs = weekCosts.flatMap { Review.same($0.edges, edges) ? $0.value : nil }
+        statusView.review = Review.of(limit.value, costs: costs, now: Date())
+        refreshWeek()
+    }
+
     /// Die Auswahl der Chats. `fresh`: gerade geöffnet; danach bleibt die Reihenfolge, wie sie ist.
     private func showChats(fresh: Bool) {
         guard statusView.page == .chats else { return }
@@ -352,10 +391,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if let n = next, n.activity == .thinking, n.kind == .tippt, kind != .tippt { again = min(again, max(0.05, 0.5 - now.timeIntervalSince(n.since))) }
         if let start = next?.momentStart, start > now { again = min(again, start.timeIntervalSince(now)) }
         if let end = next?.momentEnd, end > now { again = min(again, end.timeIntervalSince(now)) }
-        for d in [rockUntil, openUntil, partyUntil, emptyUntil ?? .distantPast] where d > now { again = min(again, d.timeIntervalSince(now)) }
+        let span = next.flatMap(Card.span)
+        for d in [rockUntil, openUntil, partyUntil, emptyUntil ?? .distantPast, span?.from ?? .distantPast, span?.to ?? .distantPast] where d > now { again = min(again, d.timeIntervalSince(now)) }
         if storm != nil || growth != nil { again = min(again, 0.4) }
         if kind == .gekitzelt { again = min(again, 1.7 - now.timeIntervalSince(tickled)) }
         if [.hallo, .tschuess].contains(kind) { again = min(again, 1) }
+        let waiting = store.sessions.values.filter { $0.activity == .waiting }, ahead = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if chime.rings(waiting.map { ($0.id, $0.since, ahead != DeskStore.bundleID && ahead != $0.app) }, now: now), Settings.sounds { Chime.play() }
+        for s in waiting where s.since.addingTimeInterval(Chime.delay) > now { again = min(again, s.since.addingTimeInterval(Chime.delay).timeIntervalSince(now)) }
         if again < 5 {
             let t = Timer(timeInterval: again + 0.02, repeats: false) { [weak self] _ in self?.update() }
             RunLoop.main.add(t, forMode: .common)
@@ -389,7 +432,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if let ask = nextAsk {
             askView.ultracode = desk.sessions[ask.session]?.ultracode ?? false
             askView.agents = store.sessions[ask.session]?.agentsRunning ?? 0
-            askView.meadow = meadow(store.sessions[ask.session])
+            askView.filled = filled(store.sessions[ask.session])
+            askView.world = world
+            askView.plans = plans(store.sessions[ask.session])
             askView.show(.ask(ask, project: store.sessions[ask.session].map(desk.project) ?? "Claude"))
         } else {
             askView.show(.none)
@@ -399,8 +444,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let shown = stormAgents
         let growing = growingPart
         statusView.ultracode = shown != nil || (growing == nil && s.map { desk.sessions[$0.id]?.ultracode ?? false } ?? false)
-        statusView.meadow = growing ?? meadow(s)
-        tray.meadow = statusView.meadow
+        statusView.filled = growing ?? filled(s)
+        tray.filled = statusView.filled
+        // Ohne eigene Welt zeigt die Vorführung die Wiese.
+        statusView.world = growing != nil && world == .schwarz ? .wiese : world
+        tray.world = statusView.world
+        statusView.plans = growing == nil && shown == nil && plans(s)
+        tray.plans = statusView.plans
         statusView.agents = shown ?? s?.agentsRunning ?? 0
         tray.ultracode = statusView.ultracode
         tray.agents = statusView.agents
@@ -413,6 +463,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         partsFor = s?.id
         showParts()
         showChats(fresh: false)
+        showWeek()
+        let time = Date(), rise = s.flatMap { Card.rise(from: limitBefore[$0.id], to: limit.value, begin: $0.workStart ?? time, end: $0.since) }
+        statusView.card = s.flatMap { Card.of($0, limit: rise, now: time) }
+        // Solange Claude arbeitet, ist der Platz für Wichtigeres da.
+        let rests = s.map { [.idle, .done, .failed].contains($0.activity) && $0.leftover(time) == nil } ?? true
+        statusView.server = !rests ? nil : Server.hint(store.servers, shown: s?.id, now: time) { [desk] in desk.sessions[$0.session]?.project ?? desk.project(Session(id: $0.session, since: time, updated: time, cwd: $0.cwd)) }.map { .init(title: $0.title, rest: $0.rest) }
         statusView.askWaits = !hidden.isEmpty
         statusView.steps = s.map { [.thinking, .tool, .waiting, .done].contains($0.activity) ? $0.steps.visible : [] } ?? []
         statusView.show(.status(s ?? quiet, kind, project: s.map(desk.project) ?? "Claude"))
@@ -431,11 +487,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     /// Was ohne Ultracode hinter dem Tier zu sehen ist.
-    private func meadow(_ s: Session?) -> CGFloat? {
-        (page.model.hoverWorld ?? Settings.world) == .wiese ? Lawn.part(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt) : nil
+    private var world: World { page.model.hoverWorld ?? Settings.world }
+    private func filled(_ s: Session?) -> CGFloat? {
+        world == .schwarz ? nil : Growth.part(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt)
     }
 
-    /// Vorführung: in 14 Sekunden von kahl bis zur vollen Blüte, 5 Sekunden stehen lassen, dann wieder wie im Chat.
+    /// Steht der Chat im Planmodus? Während Claude arbeitet, weiß es die Sitzung am besten, sonst der Schalter in der Claude-App.
+    private func plans(_ s: Session?) -> Bool {
+        guard let s, page.model.hoverWorld == nil else { return false }
+        return [.thinking, .tool, .waiting].contains(s.activity) ? s.planMode : desk.sessions[s.id]?.plans ?? s.planMode
+    }
+
+    /// Vorführung: in 14 Sekunden von leer bis ganz voll, 5 Sekunden stehen lassen, dann wieder wie im Chat.
     private var growingPart: CGFloat? {
         guard let t = growth.map({ Date().timeIntervalSince($0) }) else { return nil }
         if t > 20 { growth = nil; return nil }
@@ -498,6 +561,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         tray.setReaction(r)
         statusView.pause = nil
         statusView.party = nil
+        statusView.card = nil
+        statusView.server = nil
         statusView.show(.demo(r))
         showPage()
         demo = i + 1
@@ -536,8 +601,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func stepTour() {
         guard let f = tour?.frame(at: Date()), open == .status, store.asks.isEmpty else { stopTour(); return }
         Tour.show(f, on: statusView, after: tourFrame)
+        if f.rings, tourFrame?.rings != true { Chime.play() }
         tourFrame = f
-        tray.ultracode = f.ultracode
+        tray.ultracode = false
         if page.isOpen { page.model.preview.mirror(statusView, tray) }
     }
 
@@ -558,6 +624,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusView.page = .pet
         statusView.pause = nil
         statusView.party = nil
+        statusView.card = nil
+        statusView.server = nil
     }
 
     private var nextAsk: Ask? { store.asks.first { !hidden.contains($0.id) } }
@@ -598,6 +666,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     private func trayTapped() {
+        // Steht dort die Woche und die Leiste ist offen, geht es zum Rückblick und beim nächsten Tippen zurück.
+        if tray.inside == .week, open == .status, statusBar.isVisible, store.asks.isEmpty, demo == nil, tour == nil {
+            Settings.expanded = true
+            statusView.perform(.show(statusView.page == .week ? .pet : .week))
+            return
+        }
         let before = open
         hidden = []
         if store.asks.isEmpty { tickled = Date() }
@@ -652,6 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             guard let self, self.tour == nil else { return }
             if self.statusView.page == .limit { self.refreshLimit(olderThan: LimitPace.shortest) }
             self.showParts()
+            self.showWeek()
             self.showChats(fresh: true)
             self.refreshParts(now: true)
             self.showPage()
@@ -710,7 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func everyFiveSeconds() {
         tickCount += 1
-        if tickCount % 6 == 0 { PrivateTouchBar.setPresence(trayID, true) }
+        if tickCount % 6 == 0 { PrivateTouchBar.setPresence(trayID, true); store.checkServers() }
         adoptCloseBox()
         // Ist die große Leiste verschwunden, etwa durch eine andere App, kommt sie zurück.
         if open != .none, !bar(open).isVisible {
@@ -791,6 +866,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             case .all: self?.startDemo()
             case .news: self?.startTour()
             case .chooser: self?.openChooser()
+            case .sound: Chime.play()
             }
         }
     }

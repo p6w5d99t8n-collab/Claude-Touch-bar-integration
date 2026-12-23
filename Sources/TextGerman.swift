@@ -126,6 +126,12 @@ struct German: Texts {
     func until(_ clock: String) -> String { " · bis " + clock }
     func until(day: String) -> String { " · bis " + day }
     let limitEmpty = "Limit erreicht", goesOn = "Es geht weiter!", limitFree = "das Limit ist wieder frei"
+    func doneAfter(_ duration: String) -> String { "Fertig nach " + duration }
+    let files = "Dateien", lines = "Zeilen", tests = "Tests", limitWord = "Limit"
+    let thisWeek = "diese Woche", busiestDay = "stärkster Tag", startsOver = "neu ab"
+    let serverRuns = "Server läuft"
+    func since(hours: Int) -> String { "seit \(hours) Std." }
+    func server(hours: Int) -> String { "Server seit \(hours) Std." }
     func pause(_ clock: String) -> String { "macht Pause bis " + clock }
     let days = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"], shortDays = ["SO", "MO", "DI", "MI", "DO", "FR", "SA"]
     let weekPixels = "WOCHE", leftPixels = "NOCH", untilPixels = "BIS"
@@ -146,7 +152,11 @@ struct German: Texts {
     func name(_ w: World) -> String {
         switch w {
         case .schwarz: return "Schwarz"
-        case .wiese: return "Wiese, wächst mit dem Kontext"
+        case .wiese: return "Wiese"
+        case .winter: return "Winter"
+        case .wasser: return "Unter Wasser"
+        case .weltraum: return "Weltraum"
+        case .stadt: return "Stadt bei Nacht"
         }
     }
     func name(_ a: WeekArt) -> String {
@@ -188,17 +198,18 @@ struct German: Texts {
     func tour(_ s: Tour.Stop) -> (title: String, text: String) {
         switch s {
         case .start: return ("Neue Funktionen", "läuft langsam durch, antippen springt weiter")
-        case .steps: return ("Schritte neben der Figur", "grün ist fertig, orange gerade dran, grau noch offen")
-        case .limit: return ("Vorschau fürs Limit", "Umriss: so weit kommst du, rot gefüllt: es reicht nicht")
-        case .chats: return ("Alle Chats", "erscheinen, wenn du auf den Titel tippst")
-        case .back: return ("Von selbst zurück", "nach 15 Sekunden, der Rand am Pfeil läuft ab")
-        case .empty: return ("Limit leer", "eine Pause mit Uhr, danach geht es weiter")
+        case .worlds: return ("Vier neue Hintergründe", "sie füllen sich, je voller der Kontext wird")
+        case .plan: return ("Bauplan", "liegt im Planmodus hinter der Figur")
+        case .done: return ("Nach einer längeren Antwort", "ein paar Sekunden lang: was dabei herausgekommen ist")
+        case .week: return ("Rückblick auf die Woche", "erscheint, wenn du rechts auf das kleine Fenster tippst")
+        case .server: return ("Vergessene Server", "erscheinen, wenn sie schon über eine Stunde laufen")
+        case .sound: return ("Leiser Ton", "wenn Claude dich braucht und du woanders bist")
         case .end: return ("Das war alles", "jetzt ist alles wieder wie vorher")
         }
     }
     let pickOnTouchBar = "Auf der Touch Bar aussuchen"
     let costumes = "Verkleidung je nach Jahreszeit", costumesInfo = "Weihnachtsmütze, Kürbis, Sonnenbrille und Partyhut"
-    let letItGrow = "Wachsen lassen", worldInfo = "Bei Ultracode ist immer die lila Welt zu sehen."
+    let letItGrow = "Füllen lassen", worldInfo = "Jede Welt füllt sich mit dem Kontext. Bei Ultracode ist immer die lila Welt zu sehen, im Planmodus ein Bauplan."
     let fiveHoursLong = "5 Stunden", week = "Woche"
     let howOften = "Wie oft aktualisieren?", now = "JETZT", asking = "FRAGT …"
     let afterAnswer = "Zusätzlich nach jeder Antwort", afterAnswerInfo = "Höchstens alle 2 Minuten"
@@ -206,6 +217,7 @@ struct German: Texts {
     let alwaysBig = "Leiste immer groß anzeigen", alwaysBigInfo = "Mit dem ✕ links daneben wird sie klein, mit Antippen wieder groß"
     let withoutWord = "Kleiner Helfer ohne Wort, dafür größer"
     let flashes = "Bei Start und Ende einer Antwort kurz groß werden", flashesInfo = "Gilt, wenn die Leiste klein ist"
+    let sound = "Leiser Ton, wenn Claude dich braucht", soundInfo = "Nur wenn du gerade in einem anderen Programm bist", listen = "ANHÖREN"
 
     func asked(_ clock: String) -> String { "Zuletzt um " + clock }
     let neverAsked = "Noch kein Wert"
