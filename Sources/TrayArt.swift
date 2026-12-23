@@ -174,20 +174,6 @@ struct Race {
 enum WeekArt: String, CaseIterable {
     case kaffee, ring, becher, tage, herzen, pegel, sanduhr
 
-    var name: String {
-        switch self {
-        case .kaffee: return "Kaffeetasse, bei Ultracode Energy-Dose"
-        case .ring: return "Ring"
-        case .becher: return "Becher"
-        case .tage: return "Sieben Tage"
-        case .herzen: return "Herzen"
-        case .pegel: return "Pegel"
-        case .sanduhr: return "Sanduhr"
-        }
-    }
-    /// Für die Kacheln im Einstellungsfenster.
-    var short: String { self == .kaffee ? "Tasse & Dose" : name }
-    static let days = ["MO": "Montag", "DI": "Dienstag", "MI": "Mittwoch", "DO": "Donnerstag", "FR": "Freitag", "SA": "Samstag", "SO": "Sonntag"]
     /// Sekunden bis zum nächsten Bild; nil = steht still.
     var frame: Double? { [.kaffee, .becher, .pegel, .sanduhr].contains(self) ? 1 / 6 : nil }
 
@@ -201,14 +187,17 @@ enum WeekArt: String, CaseIterable {
         "8": [".XXX.", "XX.XX", "XX.XX", ".XXX.", "XX.XX", "XX.XX", ".XXX."], "9": [".XXX.", "XX.XX", "XX.XX", ".XXXX", "...XX", "...XX", ".XXX."],
         "%": ["XX..X", "XX..X", "...X.", "..X..", ".X...", "X..XX", "X..XX"], "–": [".....", ".....", ".....", "XXXXX", ".....", ".....", "....."],
     ]
-    private static let small: [Character: [String]] = [
+    static let small: [Character: [String]] = [
         "W": ["X...X", "X...X", "X.X.X", "X.X.X", ".X.X."], "O": ["XXX", "X.X", "X.X", "X.X", "XXX"], "C": ["XXX", "X..", "X..", "X..", "XXX"],
         "H": ["X.X", "X.X", "XXX", "X.X", "X.X"], "E": ["XXX", "X..", "XX.", "X..", "XXX"], "B": ["XX.", "X.X", "XX.", "X.X", "XX."],
         "I": ["X", "X", "X", "X", "X"], "S": ["XXX", "X..", "XXX", "..X", "XXX"], "M": ["X...X", "XX.XX", "X.X.X", "X...X", "X...X"],
         "D": ["XX.", "X.X", "X.X", "X.X", "XX."], "F": ["XXX", "X..", "XX.", "X..", "X.."], "R": ["XX.", "X.X", "XX.", "X.X", "X.X"],
         "A": [".X.", "X.X", "XXX", "X.X", "X.X"], "N": ["X..X", "XX.X", "X.XX", "X..X", "X..X"], " ": ["..", "..", "..", "..", ".."],
+        "J": ["..X", "..X", "..X", "X.X", "XXX"], "K": ["X.X", "X.X", "XX.", "X.X", "X.X"], "L": ["X..", "X..", "X..", "X..", "XXX"],
+        "Q": ["XXX.", "X.X.", "X.X.", "X.X.", "XXXX"], "T": ["XXX", ".X.", ".X.", ".X.", ".X."], "U": ["X.X", "X.X", "X.X", "X.X", "XXX"],
+        "V": ["X.X", "X.X", "X.X", "X.X", ".X."], ".": [".", ".", ".", ".", "X"],
     ]
-    private static func width(_ s: String, _ font: [Character: [String]]) -> CGFloat { s.reduce(-1) { $0 + CGFloat(font[$1]?.first?.count ?? 0) + 1 } }
+    static func width(_ s: String, _ font: [Character: [String]]) -> CGFloat { s.reduce(-1) { $0 + CGFloat(font[$1]?.first?.count ?? 0) + 1 } }
 
     // MARK: Zeichnen
 
@@ -222,7 +211,7 @@ enum WeekArt: String, CaseIterable {
         let pale: CGFloat = week.old ? 0.5 : 0
         let main = (part >= 0.9 ? RGB(0xFF5C54) : part >= 0.75 ? RGB(0xF5C543) : ultra ? RGB(0xB061FF) : RGB(0xDD7A57)).mix(RGB(0x55555C), pale)
         let light = main.mix(RGB(0xFFFFFF), 0.5), deep = main.mix(RGB(0), 0.4), empty = ultra ? RGB(0x32205A) : RGB(0x38383D)
-        let white = RGB(0xF4F4F4).mix(RGB(0x77777C), pale), soft = ultra ? RGB(0xC9B4F2) : RGB(0xB4B4B8)
+        let say = Language.text, white = RGB(0xF4F4F4).mix(RGB(0x77777C), pale), soft = ultra ? RGB(0xC9B4F2) : RGB(0xB4B4B8)
 
         func fill(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ k: RGB, _ a: CGFloat = 1) { if w > 0, h > 0 { c.setFillColor(k.cg(a)); c.fill(CGRect(x: x, y: y, width: w, height: h)) } }
         func write(_ s: String, _ x: CGFloat, _ y: CGFloat, _ k: RGB, _ font: [Character: [String]], scale: CGFloat = 1, shadow: RGB? = nil) {
@@ -234,11 +223,13 @@ enum WeekArt: String, CaseIterable {
                 }
             }
         }
+        /// "WOCHE" und "NOCH", mittig um `x`.
+        func word(_ s: String, _ x: CGFloat, _ y: CGFloat, _ k: RGB? = nil, shadow: RGB? = nil) { write(s, (x - Self.width(s, Self.small) / 2).rounded(), y, k ?? soft, Self.small, shadow: shadow) }
         /// Zahl und darunter "WOCHE", mittig um `x`.
         func caption(_ x: CGFloat) {
             let s = week.part == nil ? value : value + "%"
             write(s, (x - Self.width(s, Self.big) / 2).rounded(), 7, white, Self.big)
-            write("WOCHE", (x - Self.width("WOCHE", Self.small) / 2).rounded(), 18, soft, Self.small)
+            word(say.weekPixels, x, 18)
         }
         /// Oberkante einer Flüssigkeit mit kleinen Wellen.
         func wave(_ x: CGFloat, _ level: CGFloat) -> CGFloat { (level + 0.8 * CGFloat(sin(Double(x) * 0.55 + t * 2.4)) + 0.5 * CGFloat(sin(Double(x) * 0.23 - t * 1.7))).rounded() }
@@ -293,8 +284,8 @@ enum WeekArt: String, CaseIterable {
             // Voll am Anfang der Woche, leer am Limit. Darum steht hier, was noch übrig ist; gewarnt wird mit der Farbe der Zahl.
             let left = week.part == nil ? 0 : 1 - part
             if ultra { can(left) } else { cup(left) }
-            write("WOCHE", 32, 3, soft, Self.small)
-            write("NOCH", 35, 11, soft, Self.small)
+            word(say.weekPixels, 42.5, 3)
+            word(say.leftPixels, 42.5, 11)
             let s = week.part.map { "\(100 - Int(($0 * 100).rounded()))%" } ?? "–"
             write(s, (42 - Self.width(s, Self.big) / 2).rounded(), 19, part >= 0.75 ? main : white, Self.big)
 
@@ -309,8 +300,8 @@ enum WeekArt: String, CaseIterable {
                 fill(CGFloat(x) + 1, CGFloat(y) + 1, 1, 1, ink)
             } }
             write(value, (15 - Self.width(value, Self.big) / 2).rounded(), 11.5.rounded(), white, Self.big)
-            write("WOCHE", 31, week.until == nil ? 12 : 8, soft, Self.small)
-            if let day = week.until { let s = "BIS " + day; write(s, (41.5 - Self.width(s, Self.small) / 2).rounded(), 16, white, Self.small) }
+            word(say.weekPixels, 41.5, week.until == nil ? 12 : 8)
+            if let day = week.until { word(say.untilPixels + " " + say.shortDays[day], 41.5, 16, white) }
 
         case .becher:
             // Eine Tasse, die sich füllt.
@@ -328,7 +319,7 @@ enum WeekArt: String, CaseIterable {
         case .tage:
             // Jede Säule ist ein Tag: Liegt die Füllung hinter dem weißen Pfeil, reicht das Limit gut bis zum Ende der Woche.
             write(week.part == nil ? value : value + "%", 1, 2, white, Self.big)
-            write("WOCHE", 32, 3, soft, Self.small)
+            word(say.weekPixels, 42.5, 3)
             for i in 0..<7 {
                 let x = CGFloat(i * 8), k = max(0, min(1, part * 7 - CGFloat(i))), wide = (k * 6).rounded()
                 fill(x, 12, 6, 12, empty)
@@ -340,7 +331,7 @@ enum WeekArt: String, CaseIterable {
             // Zehn Leben wie im Spiel: Jedes ist ein Zehntel des Limits.
             let rows = [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."], left = (1 - part) * 10
             write(week.part == nil ? value : value + "%", 1, 1, white, Self.big)
-            write("WOCHE", 32, 2, soft, Self.small)
+            word(say.weekPixels, 42.5, 2)
             for i in 0..<10 {
                 let x = CGFloat(i % 5) * 11 + 1, y: CGFloat = i < 5 ? 11 : 21, full = week.part == nil ? 0 : (max(0, min(1, left - CGFloat(i))) * 7).rounded()
                 for (r, row) in rows.enumerated() { for (n, on) in row.enumerated() where on == "X" { fill(x + CGFloat(n), y + CGFloat(r), 1, 1, CGFloat(n) < full ? (r == 1 && n == 1 ? light : main) : empty) } }
@@ -357,7 +348,7 @@ enum WeekArt: String, CaseIterable {
             let s = week.part == nil ? value : value + "%", wide = Self.width(s, Self.big) * 2
             if wide <= 50 { write(s, ((54 - wide) / 2).rounded(), 4, white, Self.big, scale: 2, shadow: RGB(0x140A20)) }
             else { write(s, ((54 - Self.width(s, Self.big)) / 2).rounded(), 8, white, Self.big, shadow: RGB(0x140A20)) }
-            write("WOCHE", 17, 22, white, Self.small, shadow: RGB(0x140A20))
+            word(say.weekPixels, 27.5, 22, white, shadow: RGB(0x140A20))
 
         case .sanduhr:
             // Oben liegt, was noch übrig ist, unten, was schon verbraucht ist.

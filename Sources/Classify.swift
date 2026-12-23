@@ -111,7 +111,8 @@ enum Classify {
     }
 
     /// Das Wort "ultracode" in deiner Nachricht schaltet Ultracode für diese Antwort ein.
-    static func asksForUltracode(_ prompt: String) -> Bool { prompt.range(of: #"(?i)\bultracode\b"#, options: .regularExpression) != nil }
+    /// Nur wenn du es selbst schreibst: Auch Meldungen aus dem Hintergrund können das Wort enthalten.
+    static func asksForUltracode(_ prompt: String) -> Bool { !isNews(prompt) && prompt.range(of: #"(?i)\bultracode\b"#, options: .regularExpression) != nil }
     /// So meldet Claude Code von selbst, dass im Hintergrund etwas fertig ist. Diese Nachricht kommt nicht von dir.
     static func isNews(_ prompt: String) -> Bool { prompt.prefix(2000).contains("<task-notification>") }
 
@@ -202,6 +203,26 @@ enum Classify {
         (.geduldig, "wait|sleep|poll|warte"),
         (.daten, "count|measure|compute|calculate|analyze|analyse|summarize|map|score|evaluate|benchmark|profile|estimate|aggregate|tally|simulate|zähle|miss|berechne|vergleiche|werte"),
     ]
+    /// Dasselbe auf Spanisch und Französisch, als Aufforderung, in der dritten Person und in der Grundform.
+    private static let moreActs: [(Reaction, String)] = [
+        (.fotografiert, "fotografía|fotografiar|photographie|photographier"),
+        (.malt, "dibuja|dibujar|redibuja|redibujar|pinta|pintar|diseña|diseñar|renderiza|renderizar|dessine|dessiner|redessine|redessiner|peins|peindre|conçois|concevoir"),
+        (.testet, "prueba|probar|testea|testear|tester|essaie|essaye|essayer"),
+        (.aendert, "cambia|cambiar|actualiza|actualizar|corrige|corregir|arregla|arreglar|reemplaza|reemplazar|sustituye|sustituir|añade|añadir|agrega|agregar|modifica|modificar|edita|editar|ajusta|ajustar|renombra|renombrar|convierte|convertir|pon|poner|mejora|mejorar|inserta|insertar|simplifica|simplificar|aplica|aplicar|configura|configurar|establece|establecer|define|definir|activa|activar|desactiva|desactivar|habilita|habilitar|deshabilita|deshabilitar"
+            + "|soluciona|solucionar|resuelve|resolver|repara|reparar|reescribe|reescribir|refactoriza|refactorizar|formatea|formatear|optimiza|optimizar|combina|combinar|fusiona|fusionar|ordena|ordenar|traduce|traducir|migra|migrar|revierte|revertir"
+            + "|changer|modifie|modifier|corriger|remplace|remplacer|ajoute|ajouter|renomme|renommer|adapte|adapter|ajuste|ajuster|met|mets|mettre|mise|améliore|améliorer|répare|réparer|insère|insérer|simplifie|simplifier|applique|appliquer|convertis|convertit|rend|rends|rendre|configure|configurer|activer|désactive|désactiver|définis|définit|définir|réécris|réécrit|réécrire|formater|traduis|traduit|traduire|remets|remet|remettre"),
+        (.schreibt, "escribe|escribir|crea|crear|genera|generar|guarda|guardar|redacta|redactar|exporta|exportar|écris|écrit|écrire|crée|créer|création|génère|générer|enregistre|enregistrer|rédige|rédiger"),
+        (.baut, "compila|compilar|recompila|recompilar|construye|construir|empaqueta|empaquetar|reconstruye|reconstruir|regenera|regenerar|compiler|recompile|recompiler|construis|construit|construire|reconstruis|reconstruit|reconstruire|régénère|régénérer|regénère|regénérer"),
+        (.installiert, "instala|instalar|reinstala|reinstalar|installe|installer|réinstalle|réinstaller"),
+        (.kopiert, "copia|copiar|mueve|mover|duplica|duplicar|copie|copier|déplace|déplacer|duplique|dupliquer"),
+        (.sichert, "respalda|respaldar|archiva|archivar|sauvegarde|sauvegarder|archiver"),
+        (.laedtHoch, "sube|subir|publica|publicar|despliega|desplegar|envía|enviar|publie|publier|pousse|pousser|envoie|envoyer|déploie|déployer|téléverse|téléverser"),
+        (.laedtRunter, "descarga|descargar|clona|clonar|télécharge|télécharger|téléchargement|cloner"),
+        (.startet, "inicia|iniciar|arranca|arrancar|lanza|lanzar|abre|abrir|reinicia|reiniciar|levanta|levantar|lance|lancer|relance|relancer|démarre|démarrer|redémarre|redémarrer|ouvre|ouvrir"),
+        (.raeumtAuf, "borra|borrar|elimina|eliminar|limpia|limpiar|quita|quitar|detén|detiene|detener|cierra|cerrar|mata|matar|parar|termina|terminar|finaliza|finalizar|vacía|vaciar|restaura|restaurar|restablece|restablecer|desinstala|desinstalar|descarta|descartar|cancela|cancelar|supprime|supprimer|efface|effacer|nettoie|nettoyer|arrête|arrêter|ferme|fermer|enlève|enlever|retire|retirer|vide|vider|tue|tuer|désinstalle|désinstaller|réinitialise|réinitialiser|restaure|restaurer|annule|annuler"),
+        (.geduldig, "espera|esperar|attends|attend|attendre|patiente|patienter"),
+        (.daten, "cuenta|contar|mide|medir|calcula|calcular|analiza|analizar|resumir|evalúa|evaluar|estima|estimar|suma|sumar|procesa|procesar|simula|simular|compte|compter|mesure|mesurer|calcule|calculer|analyser|résume|résumer|évalue|évaluer"),
+    ]
     private static let looks: [(Reaction, String)] = [
         (.prueft, "check|recheck|verify|validate|confirm|lint|audit|scan|ensure|prove|prüfe|kontrolliere"),
         (.daten, "compare|rank"),
@@ -209,23 +230,71 @@ enum Classify {
         (.geduldig, "watch|monitor"),
         (.liest, "lese|read|show|inspect|extract|print|list|view|dump|see|get|display|review|examine|tail|query|lies|zeige"),
     ]
+    private static let moreLooks: [(Reaction, String)] = [
+        (.prueft, "comprueba|comprobar|verifica|verificar|revisa|revisar|valida|validar|confirma|confirmar|asegura|asegurar|asegúrate|chequea|chequear|audita|auditar|escanea|escanear|vérifie|vérifier|vérification|contrôle|contrôler|valide|valider|confirme|confirmer|assure|assurer|diagnostique|diagnostiquer"),
+        (.daten, "compara|comparar|comparer"),
+        (.sucht, "busca|buscar|encuentra|encontrar|localiza|localizar|explora|explorar|identifica|identificar|rastrea|rastrear|averigua|averiguar|cherche|chercher|recherche|rechercher|trouve|trouver|repère|repérer|localise|localiser|identifie|détecte|détecter"),
+        (.geduldig, "vigila|vigilar|monitoriza|monitorizar|monitorea|monitorear|surveille|surveiller"),
+        (.liest, "lee|leer|muestra|mostrar|lista|listar|mira|mirar|ver|imprime|imprimir|extrae|extraer|inspecciona|inspeccionar|examina|examinar|consulta|consultar|obtén|obtiene|obtener|visualiza|visualizar|enumera|enumerar|recopila|recopilar"
+            + "|lit|lis|lire|lecture|affiche|afficher|montre|montrer|liste|lister|regarde|regarder|voir|imprimer|extrais|extrait|extraire|inspecte|inspecter|examiner|consulte|consulter|obtiens|obtient|obtenir|parcours|parcourt|parcourir|explore|explorer|relis|relit|relire|suivre"),
+    ]
+    /// Bei diesen Wendungen sagt erst das zweite Wort, worum es geht.
+    private static let phrases: [(Reaction, String)] = [
+        (.testet, #"^(ejecuta|ejecutar|corre|correr|pasa|pasar|exécute|exécuter|faire tourner|fais tourner|fait tourner) .*\b(tests?|pruebas?|suite)\b"#),
+        // "Lance le serveur de test" startet einen Server.
+        (.testet, #"^(lanza|lanzar|lance|lancer|relance|relancer) ((l|la|le|les|los|las|el|un|una|une|de|des|tous|toutes|todos|todas|suite|batería) )*(tests?|pruebas?|suite)\b"#),
+        (.fotografiert, #"^(toma|tomar|saca|sacar|realiza|realizar|haz|hace|hacer|prends|prend|prendre|fais|fait|faire|capture|capturer) .*\b(captura|pantalla|capture|écran)\b"#),
+        (.fotografiert, #"^(captura|capturar) .*\b(pantalla|ventana|página|imagen)\b"#),
+        (.sichert, #"^(haz|hace|hacer|fais|fait|faire) .*\b(commit|sauvegarde)\b"#),
+        (.sichert, #"^(haz|hace|hacer|crea|crear|realiza|realizar|guarda|guardar) .*\b(copias? de seguridad|respaldos?)\b"#),
+        (.kopiert, #"^(haz|hace|hacer|fais|fait|faire) (una|une) copi[ae]\b"#),
+        (.laedtHoch, #"^(met|mets|mettre|mise) .*\ben (ligne|production|prod)\b"#),
+        (.startet, #"^(pon|poner|met|mets|mettre|mise) .*\ben (marcha|marche|route)\b"#),
+        (.malt, #"^(trace|tracer) .*\b(graphiques?|courbes?|diagrammes?|histogrammes?|cartes?)\b"#),
+        (.aendert, #"^(sube|subir) la versión\b(?! (al|en)\b)"#),
+        (.daten, #"^resume (el|la|los|las|un|una)\b"#),
+    ] + launched.map { ($0.0, #"^(ejecuta|ejecutar|corre|correr|lanza|lanzar|exécute|exécuter|lance|lancer|relance|relancer) ((l|la|le|les|un|une|des|el|los|las|una) )?("# + $0.1 + #")\b"#) }
+    /// "Lancer le build" startet nichts, sondern baut.
+    private static let launched: [(Reaction, String)] = [
+        (.baut, "build|compilation|compilación"), (.prueft, "lint|linter|eslint|typecheck|vérifications?|contrôles?|verificación|comprobación"), (.installiert, "installation|instalación"),
+        (.laedtHoch, "déploiement|publication|despliegue|publicación"), (.laedtRunter, "téléchargement|descarga"), (.sucht, "recherche|búsqueda"), (.daten, "analyse|análisis"),
+        (.fotografiert, "capture|captura"), (.sichert, "sauvegarde|copia de seguridad|respaldo"),
+    ]
+    /// Auf Deutsch und Englisch sind das Dinge: "Liste erstellen", "Installer log check". Tätigkeiten sind sie nur vor einem Artikel.
+    private static let nouns: Set = ["liste", "recherche", "adapter", "installer", "compiler", "tester", "modifier", "archiver", "mise"]
+    private static let articles: Set = ["le", "la", "les", "l", "un", "une", "des", "du", "de", "ce", "cette", "ces", "tout", "tous", "toute", "toutes", "à", "au", "aux", "en"]
+    /// "Inspect y change" meint eine Achse. Als "und" zählt "y" nur vor einem spanischen Tätigkeitswort.
+    private static let joints = try! NSRegularExpression(pattern: #"\s*([,;:.]|&|\+)\s+|\b(and|then|und|dann|luego|después|et|puis|ensuite)\b|(?<=\s)e(?=\sh?i)|\by\b(?=\s+("#
+        + (moreActs + moreLooks).map(\.1).joined(separator: "|") + #")(l[aeo]s?|se)?\b)"#)
+    /// Spanisch hängt Fürwörter an: "borrarlo" ist "borrar".
+    private static func plain(_ w: String) -> String { w.replacingOccurrences(of: "(?<=[aeií]r)(l[aeo]s?|se)$", with: "", options: .regularExpression) }
+    /// Deutsch steht das Tätigkeitswort oft hinten: "Code lesen", "Dateien ändern".
+    private static func germanVerb(_ words: [String]) -> String? {
+        guard words.count > 1, let last = words.last, last.hasSuffix("n") else { return nil }
+        return last.hasSuffix("en") ? String(last.dropLast()) : last.dropLast() + "e"
+    }
     private static func table(_ list: [(Reaction, String)]) -> [String: Reaction] {
         Dictionary(list.flatMap { r in r.1.split(separator: "|").map { (String($0), r.0) } }) { a, _ in a }
     }
-    private static let actWords = table(acts), lookWords = table(looks)
+    private static let actWords = table(acts + moreActs), lookWords = table(looks + moreLooks)
     /// "Print statistics per region" liest nicht bloß vor, sondern wertet aus.
-    private static let sums = try! NSRegularExpression(pattern: #"(?i)\b(statistics?|stats|average|median|percent\w*|histogram|distribution|counts?|totals?|per [a-z]+|usage numbers)\b"#)
+    private static let sums = try! NSRegularExpression(pattern: #"(?i)\b(statistics?|stats|average|median|percent\w*|histogram|distribution|counts?|totals?|per [a-z]+|usage numbers|estadísticas?|la media|totales|recuentos?|distribución|histogramas?|cantidad de|promedio|mediana|porcentajes?|statistiques?|moyennes?|médiane|pourcentages?)\b"#)
+
+    private static let fillers: Set = ["briefly", "quickly", "now", "also", "finally", "again", "just", "re",
+                                       "ahora", "también", "primero", "finalmente", "rápidamente", "brevemente", "maintenant", "aussi", "d", "abord", "enfin", "finalement", "rapidement", "brièvement", "vuelve", "volver", "a", "s"]
 
     /// Die Absicht aus der Beschreibung: das erste Tätigkeitswort jedes Satzteils. nil, wenn keines bekannt ist.
     static func intent(_ about: String) -> Reaction? {
         let text = about.prefix(200).lowercased()
         guard !text.isEmpty else { return nil }
-        let clauses = text.replacingOccurrences(of: #"\s*([,;:.]|&|\+)\s+|\b(and|then|und|dann)\b"#, with: "\n", options: .regularExpression).split(separator: "\n")
+        let clauses = joints.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n").split(separator: "\n")
         var look: Reaction?, tidy = false
         for c in clauses {
-            let words = c.split(whereSeparator: { !($0.isLetter || $0 == "-") }).map(String.init).filter { !["briefly", "quickly", "now", "also", "finally", "again", "just", "re"].contains($0) }
+            let words = c.split(whereSeparator: { !($0.isLetter || $0 == "-") }).map(String.init).filter { !fillers.contains($0) }
             guard let first = words.first else { continue }
-            if let r = actWords[first] {
+            if let r = find(phrases, words.joined(separator: " ")) { return r }
+            let noun = nouns.contains(first) && !(words.count > 1 && articles.contains(words[1]))
+            if !noun, let r = actWords[first] ?? actWords[plain(first)] {
                 if r != .raeumtAuf { return r }
                 tidy = true      // "Quit the old one and launch the new" ist ein Start
                 continue
@@ -234,12 +303,10 @@ enum Classify {
                 if words.contains(where: { ["test", "tests", "suite", "checks"].contains($0) }) { return .testet }
                 continue
             }
-            if look == nil, let r = lookWords[first] ?? (words.contains("scan") ? .prueft : nil) { look = r }
-            // Deutsch steht das Tätigkeitswort oft hinten: "Code lesen", "Dateien ändern".
-            if look == nil, let last = words.last, last.hasSuffix("n"), words.count > 1 {
-                let stem = last.hasSuffix("en") ? last.dropLast(1) : last.dropLast(1) + "e"
-                if let r = actWords[String(stem)] { return r }
-                look = lookWords[String(stem)]
+            if look == nil, let r = (noun ? nil : lookWords[first] ?? lookWords[plain(first)]) ?? (words.contains("scan") ? .prueft : nil) { look = r }
+            if look == nil, let verb = germanVerb(words) {
+                if let r = actWords[verb] { return r }
+                look = lookWords[verb]
             }
         }
         if tidy { return .raeumtAuf }

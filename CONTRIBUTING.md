@@ -12,7 +12,9 @@ If you want to change something bigger, open an issue first so we can talk about
 | `Sources/HookServer.swift` | receives the events |
 | `Sources/Classify.swift` | turns a tool or command into a reaction |
 | `Sources/Store.swift` | keeps track of every chat and decides which one is shown |
-| `Sources/Reaction.swift` | the list of reactions and their words |
+| `Sources/Reaction.swift` | the list of reactions |
+| `Sources/Language.swift` | picks the language and lists every text the app needs |
+| `Sources/TextEnglish.swift`, `TextGerman.swift`, `TextSpanish.swift`, `TextFrench.swift` | the texts themselves |
 | `Sources/Pen.swift`, `Mascot.swift` | the six drawing styles and all the scenes |
 | `Sources/BarView.swift` | the wide bar and the small window |
 | `Sources/Meadow.swift`, `Ultracode.swift` | the two backgrounds |
@@ -24,7 +26,13 @@ If you want to change something bigger, open an issue first so we can talk about
 | `Sources/PrivateTouchBar.swift` | Apple's private Touch Bar interface |
 | `Sources/main.swift` | starts the app, sets up the bar and the menu, and updates what is shown |
 
-Comments and the text in the app are in German. Pull requests in English are fine.
+The comments in the code and the messages of the tests are in German. Pull requests in English are fine.
+
+## Fixing or adding a language
+
+If something sounds wrong in your language, change it in its `Text….swift` file and run the tests. They measure every text, because there is very little room on the Touch Bar.
+
+For a new language, add it to the list at the top of `Sources/Language.swift` and copy `TextEnglish.swift`. The app won't build until every text is there. If Claude describes its commands in that language too, add the verbs to the lists in `Sources/Classify.swift`.
 
 ## Before you open a pull request
 

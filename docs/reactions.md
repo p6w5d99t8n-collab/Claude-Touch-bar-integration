@@ -39,7 +39,7 @@ What counts is what Claude is doing from your point of view, no matter which too
 | `geduldig` (patient) | waiting is the main purpose | sleep is a small step in between |
 | `verdichtet` (compacting) | the chat is being compacted | |
 | `dauert`, `schwitzt` (taking a while, sweating) | an unknown step takes over 2 or over 5 minutes | the step is known, such as tests, a build or a download |
-| `rockt` (rocking) | Ultracode is switched on. The app goes by the word "ultracode" in your message, so asking about it is enough | the word only comes up in files or in Claude's answer |
+| `rockt` (rocking) | Ultracode is switched on. The app goes by the word "ultracode" in your message, so asking about it is enough | the word only comes up in files, in Claude's answer or in a report from a background task |
 | `antwortet` (answering) | there is text for you | a tool is running (it may cover the first 0.8 s of one) |
 | `hakt` (ticking off) | the task list is updated and nothing else is running | real work is going on at the same time |
 | `zeigt` (showing) | a file, picture or window is opened for you | publishing on the web |

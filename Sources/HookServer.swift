@@ -67,7 +67,7 @@ final class HookServer {
     func start(_ handler: @escaping Handler) throws {
         let dir = Paths.base
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard chmod(dir, 0o700) == 0 else { throw Failure.setup("Ordner nicht geschützt") }
+        guard chmod(dir, 0o700) == 0 else { throw Failure.setup("folder not protected") }
 
         lockFD = open(dir + "/app.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { throw Failure.alreadyRunning }
@@ -76,7 +76,7 @@ final class HookServer {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let cap = MemoryLayout.size(ofValue: addr.sun_path)
-        guard path.utf8.count < cap else { throw Failure.setup("Pfad zu lang") }
+        guard path.utf8.count < cap else { throw Failure.setup("path too long") }
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path.utf8) }
 
         unlink(path)   // Rest eines früheren Laufs; die Sperre oben garantiert, dass ihn niemand mehr benutzt

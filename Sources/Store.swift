@@ -103,10 +103,12 @@ struct Question: Equatable {
 }
 
 struct Permission: Equatable {
-    var title: String         // "Befehl", "Webseite", …
+    enum Kind { case command, webPage, webSearch, readFile, changeFile, tool }
+    var kind: Kind
     var text: String          // was genau erlaubt werden soll
     /// Nur wenn `text` wirklich alles ist, worum es geht. Bei Dateiänderungen fehlt z. B. der Inhalt.
     var complete: Bool
+    var title: String { Language.text.title(kind) }
 }
 
 /// Eine offene Anfrage von Claude. `reply` geht direkt an den wartenden Hook zurück.
@@ -149,18 +151,18 @@ final class Ask {
         // Unbekannte Zusatzangaben (etwa "ohne Sandbox") stünden nicht auf der Leiste: dann kein "Erlauben".
         func only(_ keys: String...) -> Bool { Set(input.keys).isSubset(of: keys) }
         switch tool {
-        case "Bash": return Permission(title: "Befehl", text: text("command"),
+        case "Bash": return Permission(kind: .command, text: text("command"),
                                        complete: only("command", "description", "timeout", "run_in_background"))
-        case "WebFetch": return Permission(title: "Webseite", text: text("url"), complete: only("url", "prompt"))
-        case "WebSearch": return Permission(title: "Websuche", text: text("query"), complete: only("query", "mode"))
-        case "Read": return Permission(title: "Datei lesen", text: text("file_path"),
+        case "WebFetch": return Permission(kind: .webPage, text: text("url"), complete: only("url", "prompt"))
+        case "WebSearch": return Permission(kind: .webSearch, text: text("query"), complete: only("query", "mode"))
+        case "Read": return Permission(kind: .readFile, text: text("file_path"),
                                        complete: only("file_path", "offset", "limit", "pages"))
         case "Edit", "Write", "MultiEdit", "NotebookEdit":
             let path = text("file_path").isEmpty ? text("notebook_path") : text("file_path")
-            return Permission(title: "Datei ändern", text: path, complete: false)
+            return Permission(kind: .changeFile, text: path, complete: false)
         default:
             let name = tool.hasPrefix("mcp__") ? tool.components(separatedBy: "__").dropFirst().joined(separator: " · ") : tool
-            return Permission(title: "Werkzeug", text: name, complete: false)
+            return Permission(kind: .tool, text: name, complete: false)
         }
     }
 }
@@ -382,7 +384,7 @@ final class Store {
 
     func deny(_ ask: Ask) {
         guard case .permission = ask.kind else { return }
-        finish(ask, ["behavior": "deny", "message": "Auf der Touch Bar abgelehnt."])
+        finish(ask, ["behavior": "deny", "message": Language.text.denied])
         if var s = sessions[ask.session] {
             s.running = s.running.filter { $0.value.tool != ask.tool }
             s.momentKind = .abgelehnt; s.momentEnd = now().addingTimeInterval(2.6)
@@ -472,49 +474,28 @@ final class Store {
 // MARK: - Texte
 
 enum Words {
-    static func long(_ s: Session, _ r: Reaction, now: Date) -> String {
-        let took = s.workStart.map { duration((s.activity == .done ? s.since : now).timeIntervalSince($0)) }
+    /// `fits`: Ist kein Platz für "dauert etwas", fällt das weg. Die Zeit dahinter sagt es auch.
+    static func long(_ s: Session, _ r: Reaction, now: Date, fits: (String) -> Bool = { _ in true }) -> String {
+        let took = s.workStart.map { duration((s.activity == .done ? s.since : now).timeIntervalSince($0)) }, say = Language.text
         switch r {
-        case .fertigKurz, .fertig, .geschafft: return r.words.long + (took.map { " · nach " + $0 } ?? "")
+        case .fertigKurz, .fertig, .geschafft: return took.map { say.finished(r.words.long, after: $0) } ?? r.words.long
         case .fragt, .darfIch, .planDa, .ungeduldig, .huhu: return r.words.long
         default: break
         }
         let helpers = s.agentsRunning
         guard [.thinking, .tool].contains(s.activity) else {
-            if r == .delegiert, helpers > 1 { return "lässt \(helpers) Helfer arbeiten" }
-            return s.moment(now) == nil && r == s.leftover(now) ? behind(r) : r.words.long
+            if r == .delegiert, helpers > 1 { return say.agents(helpers) }
+            return s.moment(now) == nil && r == s.leftover(now) ? say.behind(r) : r.words.long
         }
-        var text = r.words.long
-        if !s.file.isEmpty {
-            switch r {
-            case .liest: text = "liest " + s.file
-            case .betrachtet: text = "schaut sich " + s.file + " an"
-            case .schreibt: text = "schreibt " + s.file
-            case .aendert: text = "ändert " + s.file
-            default: break
-            }
+        let time = took.map { " · " + $0 } ?? ""
+        var text = s.file.isEmpty ? r.words.long : say.working(r, on: s.file) ?? r.words.long
+        if r == .delegiert, helpers > 1 { text = say.agents(helpers) }
+        if r == .antwortet, !s.answering { text = say.quickNote }
+        if s.activity == .tool, r == s.kind, now.timeIntervalSince(s.since) > 120, ![.delegiert, .geduldig].contains(r) {
+            let more = say.slow(text) + time
+            if fits(more) { return more }
         }
-        if r == .delegiert, helpers > 1 { text = "lässt \(helpers) Helfer arbeiten" }
-        if r == .antwortet, !s.answering { text = "sagt dir kurz Bescheid" }
-        if s.activity == .tool, r == s.kind, now.timeIntervalSince(s.since) > 120, ![.delegiert, .geduldig].contains(r) { text += ", dauert etwas" }
-        return text + (took.map { " · " + $0 } ?? "")
-    }
-
-    /// Claude hat schon geantwortet, aber das hier läuft noch.
-    static func behind(_ r: Reaction) -> String {
-        switch r {
-        case .testet: return "testet im Hintergrund weiter"
-        case .baut: return "baut im Hintergrund weiter"
-        case .installiert: return "installiert im Hintergrund"
-        case .laedtRunter: return "lädt im Hintergrund herunter"
-        case .laedtHoch: return "lädt im Hintergrund hoch"
-        case .malt: return "gestaltet im Hintergrund weiter"
-        case .daten: return "wertet im Hintergrund Daten aus"
-        case .kopiert: return "kopiert im Hintergrund"
-        case .geduldig: return "wartet im Hintergrund auf etwas"
-        case .delegiert: return r.words.long
-        default: return "arbeitet im Hintergrund weiter"
-        }
+        return text + time
     }
 
     static func duration(_ seconds: Double) -> String {
@@ -526,7 +507,8 @@ enum Words {
 
     /// "(Recommended)" gehört nicht auf eine kleine Taste; ein Stern sagt dasselbe. Zurückgeschickt wird immer das Original.
     static func option(_ label: String) -> String {
-        for tag in ["(Recommended)", "(Empfohlen)", "(empfohlen)"] where label.hasSuffix(tag) {
+        let low = label.lowercased()
+        for tag in ["(recommended)", "(empfohlen)", "(recomendado)", "(recomendada)", "(recommandé)", "(recommandée)"] where low.hasSuffix(tag) {
             return "★ " + label.dropLast(tag.count).trimmingCharacters(in: .whitespaces)
         }
         return label

@@ -5,7 +5,6 @@ import Cocoa
 /// Was hinter dem Tierchen zu sehen ist, solange Ultracode aus ist.
 enum World: String, CaseIterable {
     case schwarz, wiese
-    var name: String { self == .schwarz ? "Schwarz" : "Wiese, wächst mit dem Kontext" }
 }
 
 /// Wie hoch die Wiese gerade steht. Sie wächst gemächlich; wird der Chat zusammengefasst, ist sie schnell wieder kurz.

@@ -150,7 +150,7 @@ func logic() {
     p.handle(event("PreToolUse", tool: "Read", input: [:], agent: "h1", extra: ["transcript_path": "/t/h1.jsonl", "context_window": ["context_window_size": 200_000]]), app: "-") { _ in }
     p.setContext("s1", 268_000); p.setContext("gibt-es-nicht", 1)
     check(p.sessions["s1"]?.contextSize == 1_000_000 && p.sessions["s1"]?.transcript == "/t/s1.jsonl" && p.sessions["s1"]?.contextUsed == 268_000 && p.sessions["gibt-es-nicht"] == nil, "Kontext je Sitzung")
-    for (x, want) in [("ultracode: bau das um", true), ("bitte mit UltraCode.", true), ("ultracodes", false), ("ultra code", false), ("", false)] { check(Classify.asksForUltracode(x) == want, "Ultracode in \(x.debugDescription)") }
+    for (x, want) in [("ultracode: bau das um", true), ("bitte mit UltraCode.", true), ("ultracodes", false), ("ultra code", false), ("", false), ("<task-notification>\nUltracode ist fertig\n</task-notification>", false)] { check(Classify.asksForUltracode(x) == want, "Ultracode in \(x.debugDescription)") }
 
     // Freizeit
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
@@ -306,7 +306,7 @@ func values() {
     let w = week("Current week (Opus): 70% used · resets Dec 23 at 1am (Europe/Berlin)\nCurrent week (all models): 13% used · day 2 of 7 · resets Dec 28 at 1am (Europe/Berlin)")!
     check(w.week == 13 && w.weekResets == cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 1)) && w.percent == 55, "alle Modelle, nicht nur eins")
     let shown = Week(w, now: now, calendar: cal)
-    check(shown.part == 0.13 && shown.until == "MO" && !shown.old && abs(shown.gone! - 0.2046) < 0.001, "Anzeige: \(shown)")
+    check(shown.part == 0.13 && shown.until == 1 && !shown.old && abs(shown.gone! - 0.2046) < 0.001, "Anzeige: \(shown)")
     check(week("Current week: 9.5% used · resets Jan 2, 1:30am (Europe/Berlin)")?.weekResets == nil && week("Current week: 9.5% used · resets Dec 29, 1:30am (Europe/Berlin)")?.weekResets == cal.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 1, minute: 30)), "andere Schreibweise; nichts, was über eine Woche weg ist")
     let silvester = cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 9))!
     check(PlanLimit.parse(head + "Current week: 1% used · resets Jan 4 at 1am (Europe/Berlin)", at: silvester)?.weekResets == cal.date(from: DateComponents(year: 2027, month: 1, day: 4, hour: 1)), "über den Jahreswechsel")
@@ -563,16 +563,16 @@ func smallWindow(to dir: String) {
         return n
     }
     for a in WeekArt.allCases {
-        let shots = [0.0, 0.13, 0.55, 0.8, 0.93, 1].map { p in shot("klein-\(a.rawValue)-\(Int(p * 100))") { $0.inside = .week; $0.weekArt = a; $0.ultracode = true; $0.week = Week(part: p, gone: 0.24, until: "MO") } }
-        check(Set(shots).count == 6, "\(a.name): jeder Stand sieht anders aus")
-        check(shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55) } != shots[2], "\(a.name): Lila nur bei Ultracode")
-        check(shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55, old: true) } != shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55) }, "\(a.name): alte Werte blass")
-        check(colored(shot { $0.inside = .week; $0.weekArt = a }) > 200, "\(a.name): auch ohne Wert etwas zu sehen")
+        let shots = [0.0, 0.13, 0.55, 0.8, 0.93, 1].map { p in shot("klein-\(a.rawValue)-\(Int(p * 100))") { $0.inside = .week; $0.weekArt = a; $0.ultracode = true; $0.week = Week(part: p, gone: 0.24, until: 1) } }
+        check(Set(shots).count == 6, "\(a): jeder Stand sieht anders aus")
+        check(shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55) } != shots[2], "\(a): Lila nur bei Ultracode")
+        check(shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55, old: true) } != shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55) }, "\(a): alte Werte blass")
+        check(colored(shot { $0.inside = .week; $0.weekArt = a }) > 200, "\(a): auch ohne Wert etwas zu sehen")
         // Zahl und Wort dürfen nicht am Rand abgeschnitten sein
         if a != .pegel, a != .tage {
             var edge = false
             for d in shots { for y in 15..<60 where a != .herzen && d[y * 432 + 107 * 4] > 60 { edge = true } }
-            check(!edge, "\(a.name): nichts am rechten Rand abgeschnitten")
+            check(!edge, "\(a): nichts am rechten Rand abgeschnitten")
         }
     }
     // Kaffeetasse und Energy-Dose werden im Lauf der Woche leerer; der Kaffee bleibt braun, der Energydrink lila
@@ -899,7 +899,7 @@ func images(to dir: String) {
     for t in [1.6, 2.3, 4.1, 4.75] {
         for l in Look.allCases {
             let n = lettering(l, t)
-            check(l.pixelated ? n.flat > 9000 && n.soft == 0 : n.soft > 300, "\(l.name) bei \(t) s: \(n.flat) harte und \(n.soft) weiche Punkte")
+            check(l.pixelated ? n.flat > 9000 && n.soft == 0 : n.soft > 300, "\(l) bei \(t) s: \(n.flat) harte und \(n.soft) weiche Punkte")
         }
     }
     // Der Strich für Auto-Compact: nur wenn es an ist, an der richtigen Stelle, auch auf dem gefüllten Teil zu sehen
@@ -1006,21 +1006,21 @@ func images(to dir: String) {
     bar(960, ask("ExitPlanMode", ["plan": "p"]), "leiste-8-plan")
 
     // Einstellungsfenster: jede Überschrift hat alle Buchstaben, und die Seite passt in die Breite
-    for t in ["TIERCHEN", "EINSTELLUNGEN", "AUSSEHEN", "WELT", "NUTZUNGSLIMIT", "TOUCH BAR"] { check(t.allSatisfy { PixelText.glyphs[$0]?.count == 7 && Set(PixelText.glyphs[$0]!.map(\.count)).count == 1 }, "Pixelschrift \(t)") }
+    check(PixelText.glyphs.values.allSatisfy { $0.count == 7 && Set($0.map(\.count)).count == 1 }, "Pixelschrift: gleich hohe und gerade Buchstaben")
     for (name, ultra) in [("einstellungen", false), ("einstellungen-ultracode", true)] {
         let m = SettingsModel()
         m.look = .klassik
         let bar = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), small = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
         bar.outfit = Outfit(look: .klassik, costume: .santa); bar.gauges = gauges; bar.ultracode = ultra; bar.meadow = 0.7; bar.show(.status(s, .aendert, project: "Wetterstation"))
-        small.outfit = bar.outfit; small.ultracode = ultra; small.inside = .week; small.week = Week(part: 0.19, gone: 0.22, until: "MO")
+        small.outfit = bar.outfit; small.ultracode = ultra; small.inside = .week; small.week = Week(part: 0.19, gone: 0.22, until: 1)
         m.preview.bar.now = { Date(timeIntervalSince1970: 1125) }
         m.preview.mirror(bar, small)
         m.show(five: gauges[1], week: small.week, note: "Zuletzt um 16:54 · das nächste Mal gegen 16:59 · gerade alle 5 Minuten", busy: false, ultra: ultra)
-        let w = SettingsWindow.make(m, height: 1118)
+        let w = SettingsWindow.make(m, height: SettingsPage.height)
         w.setFrameOrigin(NSPoint(x: -5000, y: -5000))
         w.orderBack(nil)
         RunLoop.main.run(until: Date() + 1)
-        check(w.contentView!.bounds.height == 1118, "Fenster in voller Höhe")
+        check(w.contentView!.bounds.height == SettingsPage.height, "Fenster in voller Höhe")
         let v = w.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
         v.cacheDisplay(in: v.bounds, to: rep)
         try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
@@ -1046,6 +1046,17 @@ func images(to dir: String) {
         m.sync()
         check(m.look == .klassik && m.world == .wiese && m.pace == .aus && m.expanded && told == 5, "Änderungen von der Touch Bar kommen an")
         UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
+        // Die Sprache wechselt sofort, wird gespeichert und lässt sich wieder dem Mac überlassen
+        func snap() -> Data { let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); return r.tiffRepresentation! }
+        let german = snap()
+        click("language.fr")
+        SettingsWindow.translate(w)
+        check(w.title == French().windowTitle && snap() != german, "Ein offenes Fenster wechselt mit")
+        check(Settings.language == .fr && Language.current == .fr && UserDefaults.standard.string(forKey: "language") == "fr" && told == 6, "Sprache anklicken")
+        click("language.auto")
+        check(Settings.language == nil && UserDefaults.standard.object(forKey: "language") == nil && Language.current == .system() && told == 7, "wieder wie der Mac")
+        Language.current = .de
+        UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
         check(m.preview.bar.window == w && v.bounds.width == SettingsPage.width, "Vorschau sitzt im Fenster")
         w.orderOut(nil)
     }
@@ -1059,9 +1070,187 @@ func images(to dir: String) {
     }
 }
 
+/// Jede Sprache ist vollständig, passt überall hinein und lässt sich im laufenden Betrieb wechseln.
+func languages(to dir: String) {
+    defer { Language.current = .de; Language.twelveHours = false }
+    func width(_ s: String, _ f: NSFont) -> CGFloat { (s as NSString).size(withAttributes: [.font: f]).width }
+    func ask(_ tool: String, _ input: [String: Any]) -> BarView.Content { .ask(Ask(session: "s", agent: nil, tool: tool, input: input, created: Date(), reply: { _ in }), project: "Wetterstation") }
+
+    // Startsprache
+    for (list, want) in [(["de-DE"], .de), (["de-AT", "en-US"], .de), (["fr-CA"], .fr), (["es-419"], .es), (["es_MX"], .es), (["en-GB"], .en), (["it-IT", "fr-FR"], .en), (["zh-Hans-CN"], .en), ([], .en)] as [([String], Language)] {
+        check(Language.system(list) == want, "Startsprache für \(list)")
+    }
+    // Empfehlungen in allen Sprachen
+    for (label, want) in [("SQLite (Recommended)", "★ SQLite"), ("Ja (Empfohlen)", "★ Ja"), ("Sí (Recomendado)", "★ Sí"), ("Base (recomendada)", "★ Base"), ("Oui (Recommandé)", "★ Oui"), ("Une (recommande\u{301}e)", "★ Une"), ("Nein", "Nein")] {
+        check(Words.option(label) == want, "\(label): \(Words.option(label))")
+    }
+
+    let bold = NSFont.systemFont(ofSize: 12, weight: .semibold), button = NSFont.systemFont(ofSize: 12, weight: .medium), rest = NSFont.systemFont(ofSize: 12), pixel = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+    let text = BarView.statusWidth - 62 - 6 - 112 - 14 - 134 - 14       // Platz für den langen Text neben den Anzeigen
+    /// Alles, was eine Sprache zu sagen hat.
+    func everything(_ t: Texts) -> [String] {
+        var all = Mirror(reflecting: t).children.compactMap { $0.value as? String } + t.days
+        for r in Reaction.allCases { all += [t.words(r).short, t.words(r).long, t.behind(r)] + (t.working(r, on: "x").map { [$0] } ?? []) }
+        all += Look.allCases.map(t.name) + World.allCases.map(t.name) + WeekArt.allCases.map(t.name) + LimitPace.allCases.flatMap { [t.name($0), t.info($0)] }
+        all += [Permission.Kind.command, .webPage, .webSearch, .readFile, .changeFile, .tool].map(t.title)
+        return all + [t.agents(3), t.slow("x"), t.finished("x", after: "1 min"), t.asked("1:00"), t.retry("1:00"), t.nextTime("1:00"), t.currentPace(5), t.noConnection("x"), t.until("1:00"), t.until(day: "x")]
+    }
+    let german = Set(everything(German()))
+    // Diese Wörter heißen wirklich gleich.
+    let shared: Set = ["Pixel", "3D", "Neon", "Retro", "Ring", "offline", "iPhone", "ULTRA!", "In Claude", "5 MIN", "10 MIN", "15 MIN", "30 MIN", "2 MIN", "STYLE", "x", ""]
+    for l in Language.allCases {
+        Language.current = l
+        let t = l.texts, all = everything(t)
+        check(all.count > 330 && all.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }, "\(l): vollständig (\(all.count))")
+        if l != .de { let same = german.intersection(all).subtracting(shared); check(same.isEmpty, "\(l): noch deutsch: \(same)") }
+
+        // Touch Bar
+        for r in Reaction.allCases {
+            check(width(r.words.short, TrayView.font) <= 54, "\(l) \(r): „\(r.words.short)“ ist \(width(r.words.short, TrayView.font)) breit")
+            for s in [r.words.long, t.behind(r)] { check(width(s + " · 12 min", rest) <= text, "\(l) \(r): „\(s)“ ist zu lang") }
+        }
+        // Bei langen Schritten bleibt die Zeit am Ende immer lesbar
+        let bar = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30))
+        bar.now = { Date(timeIntervalSince1970: 1725) }; bar.gauges = [.context(used: 167_000, size: 200_000), .limit(nil, now: Date())]
+        var slowly = 0
+        for r in Reaction.allCases where r.group == .arbeit {
+            var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date()); s.activity = .tool; s.kind = r; s.workStart = s.since
+            bar.show(.status(s, r, project: "x"))
+            let rest = bar.titles!.rest
+            check(rest.hasSuffix(" · 12 min") && width(rest, NSFont.systemFont(ofSize: 12)) <= text, "\(l) \(r): „\(rest)“ wird abgeschnitten")
+            if rest == t.slow(r.words.long) + " · 12 min" { slowly += 1 }
+        }
+        check(slowly > 15, "\(l): „\(t.slow(""))“ passt nur \(slowly) Mal")
+        check(width(t.agents(14) + " · 12 min", rest) <= text && width(t.quickNote + " · 12 min", rest) <= text, "\(l): Helfer")
+        for k in [Permission.Kind.command, .webPage, .webSearch, .readFile, .changeFile, .tool] { check(width(t.title(k), bold) <= 96, "\(l): „\(t.title(k))“ ist \(width(t.title(k), bold)) breit") }
+        let two = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30)), once = q("F?", ["a", "b"], multi: true)
+        var labels: [String] = []
+        for c in [ask("ExitPlanMode", [:]), ask("Bash", ["command": "ls"]), ask("Edit", ["file_path": "/x"]), ask("AskUserQuestion", ["questions": [once, q("G?", ["a"])]]), ask("AskUserQuestion", ["questions": [once]])] {
+            two.show(c)
+            for z in two.zones where z.style != .option && z.style != .close {
+                labels.append(z.label)
+                check(!z.label.isEmpty && width(z.label, button) <= z.rect.width - 11.6, "\(l): Taste „\(z.label)“ ist \(width(z.label, button)) breit, Platz \(z.rect.width - 12)")
+            }
+        }
+        check(Set([t.openInClaude, t.inClaude, t.allow, t.deny, t.next, t.done]).isSubset(of: labels), "\(l): alle Tasten geprüft")
+        check(width(t.hasPlan, .systemFont(ofSize: 11)) < 400 && width(t.sizeWord, .systemFont(ofSize: 11, weight: .medium)) <= 96 && width(t.sizeBig, .systemFont(ofSize: 11, weight: .medium)) <= 96 && Look.allCases.allSatisfy { width(t.name($0), button) <= 60 }, "\(l): Auswahl auf der Touch Bar")
+
+        // Name und Wert einer Anzeige berühren sich nie
+        func gap(_ g: Gauge, _ k: Int) -> CGFloat { BarView.gaugeWidths[k] - width(g.label, BarView.gaugeFonts.label) - width(g.value, BarView.gaugeFonts.value) }
+        for twelve in l == .en ? [false, true] : [false] {
+            Language.twelveHours = twelve
+            for hour in [0, 9, 12, 20, 22] {
+                let late = Calendar.current.date(bySettingHour: hour, minute: 28, second: 0, of: Date())!
+                let g = Gauge.limit(PlanLimit.Value(percent: 100, resets: late, at: late.addingTimeInterval(-60)), now: late.addingTimeInterval(-30))
+                check(gap(g, 1) >= 3, "\(l): \(g.label) \(g.value) hat nur \(gap(g, 1)) Punkte Abstand")
+            }
+        }
+        let least = [200_000, 1_000_000].flatMap { size in stride(from: 0, through: size, by: 1000).map { gap(.context(used: $0, size: size, compact: nil), 0) } }.min()!
+        check(least >= 3, "\(l): Kontext hat nur \(least) Punkte Abstand")
+
+        // Pixelschrift: jeder Buchstabe ist da, und neben Tasse und Ring ist Platz
+        for s in [t.weekPixels, t.leftPixels] + t.shortDays.map({ t.untilPixels + " " + $0 }) {
+            check(s.allSatisfy { WeekArt.small[$0] != nil } && WeekArt.width(s, WeekArt.small) <= (s.contains(" ") ? 24 : 22), "\(l): \(s) im kleinen Fenster")
+        }
+        check(t.days.count == 7 && Set(t.days).count == 7 && t.shortDays.count == 7 && Set(t.shortDays).count == 7, "\(l): Wochentage")
+        for s in [t.settingsHead, t.languageHead, t.lookHead, t.worldHead, t.limitHead] { check(s.allSatisfy { PixelText.glyphs[$0] != nil }, "\(l): Überschrift \(s)") }
+
+        // Einstellungsfenster: Reihen aus Tasten bleiben auf der Karte, Erklärungen auf zwei Zeilen
+        let inner = SettingsPage.inner
+        func row(_ names: [String]) -> CGFloat { names.reduce(-6) { $0 + width($1, pixel) + 22 + 6 } }
+        check(row(LimitPace.allCases.map(t.name)) <= inner - 32 && row([t.likeTheMac] + Language.allCases.map { $0.name.uppercased() }) <= inner, "\(l): Tasten in den Einstellungen")
+        for p in LimitPace.allCases { check(width(t.info(p), rest) <= (inner - 32) * 1.9, "\(l) \(p): Erklärung ist \(width(t.info(p), rest)) lang") }
+        let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        for s in [t.asked("20:28") + t.retry("20:28"), t.asked("20:28") + t.nextTime("20:28") + t.currentPace(15)] { check(width(s, mono) <= inner - 32, "\(l): „\(s)“ ist \(width(s, mono)) lang") }
+        for a in WeekArt.allCases { check(width(t.name(a), .systemFont(ofSize: 11, weight: .bold)) <= 96, "\(l): \(t.name(a))") }
+        for a in Look.allCases { check(width(t.name(a), .systemFont(ofSize: 11, weight: .bold)) <= 112, "\(l): \(t.name(a))") }
+    }
+
+    // Mitten in einer Frage wechseln: neue Beschriftung, die Auswahl bleibt
+    Language.current = .de
+    let v = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+    v.show(ask("AskUserQuestion", ["questions": [q("F?", ["a", "b"], multi: true)]])); v.perform(.pick(1))
+    check(v.zones.contains { $0.label == "Fertig" } && v.zones.contains { $0.label == "✓ b" }, "vorher deutsch")
+    Language.current = .en; v.rebuild()
+    check(v.zones.contains { $0.label == "Done" } && v.zones.contains { $0.label == "✓ b" } && !v.zones.contains { $0.label == "Fertig" }, "danach englisch, Auswahl bleibt")
+    let p = Ask.permission("Read", ["file_path": "/x"])
+    check(p.title == "Read file" && p.complete, "Titel einer offenen Anfrage wechselt mit")
+    Language.current = .es; check(p.title == "Leer archivo", "und noch einmal")
+
+    // Satzbau und Zahlen
+    let c = Calendar(identifier: .gregorian), noon = c.date(bySettingHour: 0, minute: 5, second: 0, of: Date())!
+    func says(_ l: Language, _ f: (Texts) -> String) -> String { Language.current = l; return f(l.texts) }
+    check(says(.en) { $0.clock(noon) } == "0:05" && says(.en) { $0.percent(24) } == "24%" && says(.fr) { $0.percent(24) } == "24 %" , "Uhrzeit und Prozent")
+    Language.twelveHours = true
+    check(says(.en) { [0, 11, 12, 13, 23].map($0.clock5).joined(separator: " ") } == "12:05 AM 11:05 AM 12:05 PM 1:05 PM 11:05 PM" && says(.fr) { $0.clock5(13) } == "13:05", "AM und PM nur auf Englisch")
+    Language.twelveHours = false
+    check(says(.en) { _ in Gauge.tokens(1_200_000) } == "1.2M" && says(.es) { _ in Gauge.tokens(1_200_000) } == "1,2M" && says(.de) { _ in Gauge.tokens(1_200_000) } == "1,2M", "Komma und Punkt")
+    var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date())
+    s.activity = .tool; s.tool = "Read"; s.kind = .liest; s.file = "forecast.ts"; s.workStart = Date(timeIntervalSince1970: 1000)
+    let now = Date(timeIntervalSince1970: 1125)
+    for (l, want) in [(.de, "liest forecast.ts, dauert etwas · 2 min"), (.en, "reading forecast.ts, taking a while · 2 min"), (.es, "lee forecast.ts, tarda un poco · 2 min"), (.fr, "lit forecast.ts, ça dure · 2 min")] as [(Language, String)] {
+        let got = says(l) { _ in Words.long(s, .liest, now: now) }
+        check(got == want, "\(l): \(got)")
+    }
+    s.activity = .done; s.since = now
+    for (l, want) in [(.de, "ist fertig · nach 2 min"), (.en, "is done · took 2 min"), (.es, "ha terminado · en 2 min"), (.fr, "a terminé · en 2 min")] as [(Language, String)] { let got = says(l) { _ in Words.long(s, .fertig, now: now) }; check(got == want, "\(l): \(got)") }
+
+    // Beschreibungen auf Spanisch und Französisch, unabhängig von der eingestellten Sprache
+    Language.current = .de
+    for (about, want) in [
+        ("Ejecutar las pruebas", .testet), ("Ejecuta los tests unitarios", .testet), ("Probar el inicio de sesión", .testet), ("Lanza la aplicación", .startet), ("Iniciar el servidor de desarrollo", .startet), ("Pon en marcha el servidor", .startet),
+        ("Instalar dependencias", .installiert), ("Instala los paquetes", .installiert), ("Compilar el proyecto", .baut), ("Construye la imagen", .baut), ("Buscar el nombre antiguo y reemplazarlo", .aendert), ("Busca el nombre antiguo y reemplaza todo", .aendert), ("Busca e instala el paquete", .installiert),
+        ("Buscar usos de la función", .sucht), ("Lee el archivo de configuración", .liest), ("Mostrar el estado", .liest), ("Ver los últimos cambios", .liest), ("Listar archivos", .liest), ("Comprobar que todo funciona", .prueft), ("Verifica la firma", .prueft),
+        ("Actualiza la versión", .aendert), ("Corregir los colores", .aendert), ("Crear una carpeta", .schreibt), ("Guarda el resultado", .schreibt), ("Borrar archivos temporales", .raeumtAuf), ("Limpia la caché", .raeumtAuf), ("Copiar las imágenes", .kopiert), ("Haz una copia de los ajustes", .kopiert),
+        ("Hacer una captura de pantalla", .fotografiert), ("Dibuja un gráfico", .malt), ("Contar las líneas", .daten), ("Muestra estadísticas por región", .daten), ("Compara ambos archivos", .daten), ("Descargar el logotipo", .laedtRunter), ("Subir los cambios", .laedtHoch), ("Publica la página", .laedtHoch), ("Haz un commit", .sichert), ("Espera a que termine", .geduldig), ("Ahora revisa el resultado", .prueft), ("Algo distinto", nil),
+        ("Haz una copia de seguridad de la base de datos", .sichert), ("Crear un respaldo", .sichert), ("Captura la salida del comando", nil), ("Captura la ventana", .fotografiert), ("Saca una captura de pantalla", .fotografiert), ("Buscar el archivo temporal y borrarlo", .raeumtAuf), ("Leer el archivo y actualizarlo", .aendert), ("Asegurarse de que funciona", .prueft), ("Asegúrate de que responde", .prueft),
+        ("Vuelve a ejecutar las pruebas", .testet), ("Volver a compilar el proyecto", .baut), ("Solucionar el error", .aendert), ("Configurar el entorno", .aendert), ("Mata el proceso", .raeumtAuf), ("Desinstalar el paquete", .raeumtAuf), ("Levantar el servidor", .startet), ("Explorar la estructura", .sucht), ("Resume los resultados", .daten), ("Resume the build", nil),
+        ("Sube la versión a 1.2.0", .aendert), ("Subir la versión al servidor", .laedtHoch), ("Ejecutar la suite completa", .testet), ("Muestra la media por región", .daten), ("Muestra los totales por mes", .daten), ("Lanza el build", .baut),
+        ("Exécuter les tests", .testet), ("Lance les tests unitaires", .testet), ("Tester la connexion", .testet), ("Lance l’application", .startet), ("Démarre le serveur", .startet), ("Redémarrer l'app", .startet), ("Installer les dépendances", .installiert), ("Installe les paquets", .installiert),
+        ("Compiler le projet", .baut), ("Construit l'image", .baut), ("Cherche l’ancien nom et remplace tout", .aendert), ("Recherche des appels de la fonction", .sucht), ("Trouver les fichiers", .sucht), ("Lit la configuration", .liest), ("Afficher l'état de git", .liest), ("Liste les fichiers", .liest), ("Voir les derniers changements", .liest),
+        ("Vérifie que tout marche", .prueft), ("Vérifier la signature", .prueft), ("D'abord vérifie le résultat", .prueft), ("Mettre à jour la version", .aendert), ("Mise à jour des textes", .aendert), ("Met le site en ligne", .laedtHoch), ("Corrige les couleurs", .aendert), ("Ajoute une ligne", .aendert),
+        ("Crée un dossier", .schreibt), ("Écrire le fichier", .schreibt), ("Supprime les fichiers temporaires", .raeumtAuf), ("Nettoyer le cache", .raeumtAuf), ("Arrête le serveur puis redémarre", .startet), ("Copie les images", .kopiert), ("Faire une copie des réglages", .kopiert), ("Prends une capture d’écran", .fotografiert), ("Capture d'écran de la page", .fotografiert),
+        ("Dessine un graphique", .malt), ("Compter les lignes", .daten), ("Affiche des statistiques par région", .daten), ("Télécharger le logo", .laedtRunter), ("Récupère la page", nil), ("Envoyer les changements", .laedtHoch), ("Fais un commit", .sichert), ("Attends la fin", .geduldig), ("Autre chose", nil),
+        ("Lancer le build", .baut), ("Lancer le linter", .prueft), ("Lancer la vérification des types", .prueft), ("Exécuter l’analyse", .daten), ("Lance la recherche", .sucht), ("Récupérer la liste des processus", nil), ("Trace un graphique des températures", .malt), ("Trace the request", .sucht), ("Adapter le script", .aendert),
+        ("Rendre le script exécutable", .aendert), ("S’assurer que tout marche", .prueft), ("Réinitialiser la base", .raeumtAuf), ("Parcourir le dossier", .liest), ("Mettre en production", .laedtHoch), ("Met le serveur en marche", .startet), ("Faire une sauvegarde de la base", .sichert), ("Faire tourner les tests", .testet), ("Capturer l’écran", .fotografiert), ("Mesure la durée", .daten),
+        // Gleiche Wörter, aber auf Deutsch
+        ("Adapter unit tests", nil), ("Installer log check", nil), ("Compiler version check", nil), ("Installer bauen", .baut), ("Liste ändern", .aendert), ("Inspect y change", .liest), ("Check y move handling", .prueft), ("Verify x, y map", .prueft),
+        ("Lance le serveur de test", .startet), ("Lanza el servidor de pruebas", .startet), ("Lance tous les tests", .testet), ("Lancer la suite de tests", .testet),
+        ("Liste erstellen", .schreibt), ("Liste der Dateien erstellen", .schreibt), ("Recherche starten", .startet), ("Adapter testen", .testet), ("Installer testen", .testet), ("Installer prüfen", .prueft), ("Compiler installieren", .installiert), ("Liste lesen", .liest),
+    ] as [(String, Reaction?)] { let got = Classify.intent(about); check(got == want, "«\(about)»: \(String(describing: got)) statt \(String(describing: want))") }
+
+    // Bilder zum Ansehen
+    for l in Language.allCases {
+        Language.current = l
+        func save(_ v: NSView, _ name: String) { let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/sprache-\(l)-\(name).png")) }
+        let m = SettingsModel(); m.look = .klassik; m.language = l
+        let late = Calendar.current.date(bySettingHour: 15, minute: 10, second: 0, of: Date())!, t = l.texts
+        let gauges = [Gauge.context(used: 167_000, size: 200_000), .limit(PlanLimit.Value(percent: 24, resets: late, at: late.addingTimeInterval(-60)), now: late.addingTimeInterval(-30))]
+        var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date()); s.activity = .tool; s.tool = "Read"; s.kind = .liest; s.file = "forecast.ts"; s.workStart = Date(timeIntervalSince1970: 1000)
+        let b = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), tray = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
+        for v in [b, tray] { v.outfit = Outfit(look: .klassik); v.frozen = 1.05 }
+        b.now = { Date(timeIntervalSince1970: 1065) }; b.gauges = gauges; b.meadow = 0.6; b.show(.status(s, .liest, project: "Weather station")); tray.inside = .week; tray.week = Week(part: 0.42, gone: 0.3, until: 1)
+        save(b, "status"); save(tray, "woche"); tray.weekArt = .ring; save(tray, "ring"); tray.weekArt = .kaffee
+        for (name, c) in [("erlauben", ask("Bash", ["command": "npm test"])), ("datei", ask("Edit", ["file_path": "/Users/x/a.swift"])), ("plan", ask("ExitPlanMode", [:])), ("mehrfach", ask("AskUserQuestion", ["questions": [q("Which features?", ["Dark mode", "Export"], multi: true)]]))] {
+            let v = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30)); v.outfit = Outfit(look: .klassik); v.frozen = 1.05; v.show(c); save(v, name)
+        }
+        m.preview.bar.now = b.now; m.preview.mirror(b, tray)
+        m.show(five: gauges[1], week: tray.week, note: t.asked(t.clock(16, 54)) + t.nextTime(t.clock(16, 59)) + t.currentPace(5), busy: false, ultra: false)
+        let w = SettingsWindow.make(m, height: SettingsPage.height)
+        w.setFrameOrigin(NSPoint(x: -5000, y: -5000)); w.orderBack(nil)
+        RunLoop.main.run(until: Date() + 1)
+        save(w.contentView!, "einstellungen")
+        check(w.title == t.windowTitle, "\(l): Fenstertitel")
+        w.orderOut(nil)
+    }
+    UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
+}
+private extension Texts { func clock5(_ hour: Int) -> String { clock(hour, 5) } }
+
 @main struct Main {
     static func main() {
         _ = NSApplication.shared
+        Language.current = .de      // Alle Prüfungen außer languages() vergleichen mit den deutschen Texten.
         logic()
         values()
         agents()
@@ -1069,6 +1258,7 @@ func images(to dir: String) {
         connection(hook: CommandLine.arguments[1], strangerHook: CommandLine.arguments[3])
         images(to: CommandLine.arguments[2])
         smallWindow(to: CommandLine.arguments[2])
+        languages(to: CommandLine.arguments[2])
         print(failures == 0 ? "Alle \(count) Prüfungen bestanden" : "\(failures) von \(count) Prüfungen fehlgeschlagen")
         exit(failures == 0 ? 0 : 1)
     }

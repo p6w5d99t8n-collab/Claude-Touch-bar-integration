@@ -12,30 +12,28 @@ struct Gauge: Equatable {
     var mark: Double?       // 0…1: hier fasst Claude Code den Chat von selbst zusammen
 
     static func context(used: Int?, size: Int?, compact: Int? = nil) -> Gauge {
-        guard let used else { return Gauge(label: "Kontext", value: "–", part: nil) }
-        guard let size, size > 0 else { return Gauge(label: "Kontext", value: tokens(used), part: nil) }
-        return Gauge(label: "Kontext", value: tokens(used) + " / " + tokens(size), part: min(1, Double(used) / Double(size)),
+        let say = Language.text
+        guard let used else { return Gauge(label: say.context, value: "–", part: nil) }
+        guard let size, size > 0 else { return Gauge(label: say.context, value: tokens(used), part: nil) }
+        return Gauge(label: say.context, value: tokens(used) + say.outOf + tokens(size), part: min(1, Double(used) / Double(size)),
                      mark: compact.flatMap { $0 > 0 && $0 < size ? Double($0) / Double(size) : nil })
     }
 
     /// `every`: So oft wird gefragt. Erst wenn eine Antwort deutlich länger ausbleibt, gilt der Wert als alt.
     static func limit(_ v: PlanLimit.Value?, now: Date, every: Double = 0, calendar: Calendar = .current) -> Gauge {
-        guard let v else { return Gauge(label: "5 Std.", value: "–", part: nil) }
+        let say = Language.text
+        guard let v else { return Gauge(label: say.fiveHours, value: "–", part: nil) }
         let old = now.timeIntervalSince(v.at) > max(20 * 60, every + 5 * 60)
         // Das Fenster ist abgelaufen und beginnt wieder bei null. Ist die Antwort alt, wissen wir nicht, was seitdem war.
-        if now >= (v.resets ?? v.at.addingTimeInterval(5 * 3600)) { return Gauge(label: "5 Std.", value: old ? "–" : "0 %", part: old ? nil : 0) }
-        var text = "\(Int(v.percent.rounded())) %"
-        if let r = v.resets {
-            let c = calendar.dateComponents([.hour, .minute], from: r)
-            text += String(format: " · bis %d:%02d", c.hour!, c.minute!)
-        }
-        return Gauge(label: "5 Std.", value: text, part: min(1, v.percent / 100), old: old)
+        if now >= (v.resets ?? v.at.addingTimeInterval(5 * 3600)) { return Gauge(label: say.fiveHours, value: old ? "–" : say.percent(0), part: old ? nil : 0) }
+        let text = say.percent(Int(v.percent.rounded())) + (v.resets.map { say.until(say.clock($0, calendar)) } ?? "")
+        return Gauge(label: say.fiveHours, value: text, part: min(1, v.percent / 100), old: old)
     }
 
     static func tokens(_ n: Int) -> String {
         if n >= 999_500 {
             let m = (Double(n) / 100_000).rounded() / 10
-            return m == m.rounded() ? "\(Int(m))M" : String(format: "%.1fM", m).replacingOccurrences(of: ".", with: ",")
+            return m == m.rounded() ? "\(Int(m))M" : String(format: "%.1fM", m).replacingOccurrences(of: ".", with: Language.text.decimal)
         }
         return n == 0 ? "0" : "\(max(1, Int((Double(n) / 1000).rounded())))k"
     }
@@ -89,10 +87,10 @@ enum AutoCompact {
 struct Week: Equatable {
     var part: Double?       // verbraucht, 0…1; nil = unbekannt
     var gone: Double?       // so viel der Woche ist schon um, 0…1
-    var until: String?      // Wochentag, an dem es wieder bei null beginnt: MO, DI, …
+    var until: Int?         // Wochentag, an dem es wieder bei null beginnt; 0 = Sonntag
     var old = false
 
-    init(part: Double? = nil, gone: Double? = nil, until: String? = nil, old: Bool = false) { self.part = part; self.gone = gone; self.until = until; self.old = old }
+    init(part: Double? = nil, gone: Double? = nil, until: Int? = nil, old: Bool = false) { self.part = part; self.gone = gone; self.until = until; self.old = old }
     init(_ v: PlanLimit.Value?, now: Date, calendar: Calendar = .current) {
         guard let v, let percent = v.week else { return }
         // In der Woche ändert sich der Wert langsam: erst nach drei Stunden gilt er als alt.
@@ -101,7 +99,7 @@ struct Week: Equatable {
         guard let r = v.weekResets else { return }
         if now >= r { part = old ? nil : 0; return }
         gone = max(0, min(1, 1 - r.timeIntervalSince(now) / (7 * 86400)))
-        until = ["SO", "MO", "DI", "MI", "DO", "FR", "SA"][calendar.component(.weekday, from: r) - 1]
+        until = calendar.component(.weekday, from: r) - 1
     }
 }
 
@@ -176,15 +174,6 @@ enum LimitPace: String, CaseIterable {
     static let shortest = 120.0
 
     var minutes: Int? { [.zwei: 2, .fuenf: 5, .zehn: 10, .fuenfzehn: 15, .dreissig: 30][self] }
-    var name: String { minutes.map { "\($0) MIN" } ?? rawValue.uppercased() }
-    var info: String {
-        switch self {
-        case .dynamisch: return "Richtet sich nach deinem Verbrauch: Geht das Limit schnell hoch, wird bis zu alle 2 Minuten nachgesehen, sonst alle 5. Macht Claude Pause, reichen 15."
-        case .zwei: return "Immer alle 2 Minuten. Am genauesten, braucht aber etwas mehr Akku. Blockt der Server mal, wird automatisch seltener gefragt."
-        case .aus: return "Fragt nicht nach. Zu sehen ist nur, was die Claude-App selbst zuletzt gespeichert hat."
-        default: return "Immer alle \(minutes!) Minuten, egal wie schnell du verbrauchst."
-        }
-    }
 
     /// Sekunden bis zur nächsten Abfrage. `rate`: Prozentpunkte pro Minute; `working`: Claude hat in den letzten 10 Minuten etwas getan.
     func seconds(rate: Double?, working: Bool) -> Double {

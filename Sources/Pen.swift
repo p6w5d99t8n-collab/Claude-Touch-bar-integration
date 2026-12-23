@@ -7,17 +7,6 @@ import Cocoa
 
 enum Look: String, CaseIterable {
     case klassik, pixel, weich, block, neon, retro
-
-    var name: String {
-        switch self {
-        case .klassik: return "Klassik"
-        case .pixel: return "Pixel"
-        case .weich: return "Knuddel"
-        case .block: return "3D"
-        case .neon: return "Neon"
-        case .retro: return "Retro"
-        }
-    }
     var pixelated: Bool { [.klassik, .pixel, .retro].contains(self) }
 }
 

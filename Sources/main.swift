@@ -53,10 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private let page = SettingsWindow()
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        guard PrivateTouchBar.available else { fail("Diese macOS-Version stellt die nötige Touch-Bar-Schnittstelle nicht bereit.") }
+        guard PrivateTouchBar.available else { fail(Language.text.noTouchBar) }
         do { try server.start { [weak self] in self?.receive($0, $1, $2) } }
         catch HookServer.Failure.alreadyRunning { exit(0) }
-        catch { fail("Verbindung zu Claude nicht möglich: \(error)") }
+        catch { fail(Language.text.noConnection("\(error)")) }
 
         setUpTouchBar()
         setUpMenu()
@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         awake = true
         started = Date()
         lastEvent = started
+        Language.twelveHours = Language.usesTwelveHours()
         menuItem.isVisible = true
         PrivateTouchBar.addTrayItem(trayItem)
         PrivateTouchBar.setPresence(trayID, true)
@@ -330,9 +331,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let team = statusView.ultracode && (shown.map { $0 > 0 } ?? (s?.delegating ?? false))
         tray.inside = open == .none || kind == .rockt ? .animal : team ? .race : .week
         tray.week = Week(limit.value, now: Date())
-        statusView.gauges = [.context(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt), .limit(limit.value, now: Date(), every: limitEvery)]
+        statusView.gauges = gauges(s)
         statusView.show(.status(s ?? quiet, kind, project: s.map(desk.project) ?? "Claude"))
         showPage()
+    }
+
+    private func gauges(_ s: Session?) -> [Gauge] {
+        [.context(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt), .limit(limit.value, now: Date(), every: limitEvery)]
     }
 
     /// Vorführung: 4 Sekunden Ruhe, dann in 14 Sekunden hoch auf 14 Agents, 6 Sekunden Sturm, danach beruhigt es sich.
@@ -377,6 +382,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         tray.weekArt = page.model.hoverWeek ?? Settings.weekArt
         chooserView.big = Settings.big
         chooserView.chosen = Settings.look
+        askView.rebuild()
+        page.translate()
+        // Während einer Vorführung und bei geschlossener Claude-App füllt sonst niemand die Anzeigen neu.
+        if !statusView.gauges.isEmpty { statusView.gauges = gauges(shown) }
         setIcon()
         showPage()
     }
@@ -597,15 +606,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let s = shown.map { desk.project($0) + ": " + Words.long($0, shownKind, now: Date()) } ?? "Keine Claude-Sitzung aktiv"
+        let say = Language.text
+        let s = shown.map { desk.project($0) + ": " + Words.long($0, shownKind, now: Date()) } ?? say.noSession
         menu.addItem(withTitle: s, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         func item(_ title: String, _ action: Selector, _ key: String = "") { menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self }
-        item("Einstellungen …", #selector(openPage), ",")
-        item("Tierchen neu anzeigen", #selector(woke))
+        item(say.openSettings, #selector(openPage), ",")
+        item(say.showAgain, #selector(woke))
         menu.addItem(.separator())
-        item("Ausblenden, bis Claude neu startet", #selector(goToSleep))
-        menu.addItem(withTitle: "Ganz beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item(say.hide, #selector(goToSleep))
+        menu.addItem(withTitle: say.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
     // MARK: Einstellungsfenster
@@ -630,7 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
     }
 
-    @objc private func openPage() { page.open(); showPage() }
+    @objc private func openPage() { Language.twelveHours = Language.usesTwelveHours(); page.open(); showPage() }
     /// Wer die App im Finder noch einmal öffnet, sucht vermutlich die Einstellungen.
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { openPage(); return false }
 
@@ -643,12 +653,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     private var limitNote: String {
-        func clock(_ d: Date) -> String { let c = Calendar.current.dateComponents([.hour, .minute], from: d); return String(format: "%d:%02d", c.hour!, c.minute!) }
-        let pace = Settings.limitPace, last = limit.value.map { "Zuletzt um " + clock($0.at) } ?? "Noch kein Wert"
+        let say = Language.text, pace = Settings.limitPace, last = limit.value.map { say.asked(say.clock($0.at)) } ?? say.neverAsked
         if pace == .aus { return last }
         let next = max(Date(), limit.asked.addingTimeInterval(limit.wait(limitEvery)))
-        if limit.failures > 0 { return last + " · gerade keine Antwort, nächster Versuch gegen " + clock(next) }
-        return last + " · das nächste Mal gegen " + clock(next) + (pace == .dynamisch ? " · gerade alle \(Int((limitEvery / 60).rounded())) Minuten" : "")
+        if limit.failures > 0 { return last + say.retry(say.clock(next)) }
+        return last + say.nextTime(say.clock(next)) + (pace == .dynamisch ? say.currentPace(Int((limitEvery / 60).rounded())) : "")
     }
 
     func applicationWillTerminate(_ n: Notification) {

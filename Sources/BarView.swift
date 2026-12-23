@@ -24,6 +24,11 @@ enum Settings {
     static var asksAfterAnswer: Bool { get { d.object(forKey: "asksAfterAnswer") as? Bool ?? true } set { d.set(newValue, forKey: "asksAfterAnswer") } }
     /// Grafik für das Wochenlimit im kleinen Fenster.
     static var weekArt: WeekArt { get { d.string(forKey: "weekArt").flatMap(WeekArt.init) ?? .kaffee } set { d.set(newValue.rawValue, forKey: "weekArt") } }
+    /// nil = wie der Mac.
+    static var language: Language? {
+        get { d.string(forKey: "language").flatMap(Language.init) }
+        set { d.set(newValue?.rawValue, forKey: "language"); Language.current = newValue ?? .system() }
+    }
     static var outfit: Outfit { Outfit(look: look, costume: costumes ? .forDate(Date()) : .none) }
 }
 
@@ -243,7 +248,8 @@ final class BarView: AnimatedView {
         armedAt = CACurrentMediaTime() + delay
     }
 
-    private func rebuild() { zones = layout(); needsDisplay = true }
+    /// Auch nach einem Wechsel der Sprache: Die Beschriftungen der Tasten entstehen hier.
+    func rebuild() { zones = layout(); needsDisplay = true }
 
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); rebuild() }
 
@@ -255,7 +261,9 @@ final class BarView: AnimatedView {
     private var textX: CGFloat { animalX + 61 }
     private static let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
     private static let monoAdvance = ("0" as NSString).size(withAttributes: [.font: mono]).width
-    private static let labelWidth: CGFloat = 104, denyWidth: CGFloat = 84, allowWidth: CGFloat = 126, openWidth: CGFloat = 126
+    private static let labelWidth: CGFloat = 104, denyWidth: CGFloat = 84, openWidth: CGFloat = 126
+    /// "Zum Erlauben halten" ist in manchen Sprachen länger. Die Taste wächst mit, damit der Hinweis nie fehlt.
+    private static var allowWidth: CGFloat { max(126, ceil((Language.text.allow as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width) + 12) }
 
     private var textWidth: CGFloat = 0
     private var commandLines: [String]?
@@ -302,6 +310,7 @@ final class BarView: AnimatedView {
         let w = bounds.width, h = bounds.height
         guard w > 300 else { return [] }
         commandLines = nil
+        let say = Language.text
         var out = ownClose ? [Zone(rect: CGRect(x: 0, y: 0, width: 36, height: h), action: .close, label: "✕", style: .close)] : []
         func right(_ x: inout CGFloat, _ width: CGFloat, _ a: Action, _ label: String, _ style: Zone.Style) {
             x -= width
@@ -319,7 +328,7 @@ final class BarView: AnimatedView {
         case .ask(let a, _):
             switch a.kind {
             case .openOnly:
-                right(&x, Self.openWidth, .open, "In Claude öffnen", .allow)
+                right(&x, Self.openWidth, .open, say.openInClaude, .allow)
                 textWidth = x - textX
             case .permission(let p):
                 let textFrom = textX + Self.labelWidth
@@ -327,16 +336,16 @@ final class BarView: AnimatedView {
                 let perLine = Int(room / Self.monoAdvance)
                 if p.complete, let lines = FullText.lines(p.text, perLine: perLine, maxLines: 2) {
                     commandLines = lines
-                    right(&x, Self.allowWidth, .allow, "Erlauben · halten", .allow)
+                    right(&x, Self.allowWidth, .allow, say.allow, .allow)
                 } else {
-                    right(&x, Self.openWidth, .open, "In Claude öffnen", .plain)
+                    right(&x, Self.openWidth, .open, say.openInClaude, .plain)
                 }
-                right(&x, Self.denyWidth, .deny, "Ablehnen", .deny)
+                right(&x, Self.denyWidth, .deny, say.deny, .deny)
                 textWidth = x - textFrom
             case .questions(let qs):
                 let q = qs[questionIndex]
-                right(&x, 66, .open, "In Claude", .plain)
-                if q.multi { right(&x, 58, .submit, questionIndex + 1 < qs.count ? "Weiter" : "Fertig", choices[questionIndex].isEmpty ? .plain : .allow) }
+                right(&x, 66, .open, say.inClaude, .plain)
+                if q.multi { right(&x, 58, .submit, questionIndex + 1 < qs.count ? say.next : say.done, choices[questionIndex].isEmpty ? .plain : .allow) }
                 let n = CGFloat(q.options.count)
                 let bw = min(170, ((x - textX - 190) / n - 6).rounded(.down))
                 let from = x - n * (bw + 6) + 6
@@ -354,10 +363,10 @@ final class BarView: AnimatedView {
     // MARK: Zeichnen
 
     private static let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold), restFont = NSFont.systemFont(ofSize: 12)
-    private var titles: (title: String, rest: String)? {
+    var titles: (title: String, rest: String)? {
         switch content {
         case .none, .ask: return nil
-        case .status(let s, let r, let project): return (project, Words.long(s, r, now: now()))
+        case .status(let s, let r, let project): return (project, Words.long(s, r, now: now()) { ($0 as NSString).size(withAttributes: [.font: Self.restFont]).width <= textWidth })
         case .demo(let r): return (r.words.short, r.words.long)
         }
     }
@@ -403,7 +412,7 @@ final class BarView: AnimatedView {
         case .ask(let a, let project):
             switch a.kind {
             case .openOnly:
-                two(project, a.tool == "ExitPlanMode" ? "Claude hat einen Plan für dich" : "Claude hat eine Frage an dich", x: textX, width: textWidth)
+                two(project, a.tool == "ExitPlanMode" ? Language.text.hasPlan : Language.text.hasQuestion, x: textX, width: textWidth)
             case .permission(let p):
                 two(p.title, project, x: textX, width: Self.labelWidth - 8)
                 let x = textX + Self.labelWidth
@@ -717,11 +726,11 @@ final class ChooserView: AnimatedView {
             c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(stage)
             Mascot.draw(c, bounds: stage, show, t: t.truncatingRemainder(dividingBy: 2.6), outfit: Outfit(look: l, costume: costume))
             c.restoreGState()
-            label(l.name, CGRect(x: stage.maxX + 6, y: 0, width: 60, height: bounds.height), 12, .white)
+            label(Language.text.name(l), CGRect(x: stage.maxX + 6, y: 0, width: 60, height: bounds.height), 12, .white)
         }
         NSColor(white: 0.24, alpha: 1).setFill()
         NSBezierPath(roundedRect: bigRect, xRadius: 6, yRadius: 6).fill()
-        label(big ? "Größe: groß" : "Größe: mit Wort", bigRect, 11, .white, center: true)
+        label(big ? Language.text.sizeBig : Language.text.sizeWord, bigRect, 11, .white, center: true)
     }
 
     override func touchesEnded(with event: NSEvent) {

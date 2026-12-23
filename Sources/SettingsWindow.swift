@@ -6,6 +6,8 @@ import SwiftUI
 final class SettingsModel: ObservableObject {
     enum Show { case rock, storm, growth, all, chooser }
 
+    /// nil = wie der Mac.
+    @Published var language = Settings.language { didSet { save(language != oldValue) { Settings.language = language } } }
     @Published var look = Settings.look { didSet { save(look != oldValue) { Settings.look = look } } }
     @Published var weekArt = Settings.weekArt { didSet { save(weekArt != oldValue) { Settings.weekArt = weekArt } } }
     @Published var world = Settings.world { didSet { save(world != oldValue) { Settings.world = world } } }
@@ -46,6 +48,7 @@ final class SettingsModel: ObservableObject {
         syncing = true
         defer { syncing = false }
         func set<T: Equatable>(_ path: ReferenceWritableKeyPath<SettingsModel, T>, _ v: T) { if self[keyPath: path] != v { self[keyPath: path] = v } }
+        set(\.language, Settings.language)
         set(\.look, Settings.look); set(\.world, Settings.world); set(\.weekArt, Settings.weekArt); set(\.costumes, Settings.costumes); set(\.expanded, Settings.expanded)
         set(\.big, Settings.big); set(\.flashes, Settings.flashes); set(\.pace, Settings.limitPace); set(\.afterAnswer, Settings.asksAfterAnswer)
     }
@@ -71,11 +74,11 @@ final class PreviewStrip: NSView {
         addSubview(bar)
         addSubview(tray)
         setAccessibilityElement(true)
-        setAccessibilityLabel("Vorschau der Touch Bar")
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func mirror(_ b: BarView, _ t: TrayView) {
+        setAccessibilityLabel(Language.text.previewLabel)
         for (mine, other) in [(bar, b), (tray, t)] as [(AnimatedView, AnimatedView)] {
             mine.outfit = other.outfit
             mine.ultracode = other.ultracode
@@ -171,6 +174,8 @@ struct PixelText: View {
             "L": Array(repeating: "XX....", count: 6) + ["XXXXXX"], "M": ["XX...XX", "XXX.XXX", "XXXXXXX", "XX.X.XX", "XX...XX", "XX...XX", "XX...XX"],
             "N": [two, "XXX.XX", "XXX.XX", "XXXXXX", "XX.XXX", "XX.XXX", two], "O": [round, two, two, two, two, two, round], "R": ["XXXXX.", two, two, "XXXXX.", "XXXX..", "XX.XX.", two],
             "S": [".XXXXX", "XX....", "XX....", round, "....XX", "....XX", "XXXXX."], "T": ["XXXXXX"] + Array(repeating: "..XX..", count: 6), "U": Array(repeating: two, count: 6) + [round],
+            "D": ["XXXXX.", two, two, two, two, two, "XXXXX."], "J": Array(repeating: "....XX", count: 5) + [two, round], "K": [two, two, "XX.XX.", "XXXX..", "XX.XX.", two, two],
+            "P": ["XXXXX.", two, two, "XXXXX.", "XX....", "XX....", "XX...."], "Y": [two, two, two, round, "..XX..", "..XX..", "..XX.."],
             "V": [two, two, two, two, two, round, "..XX.."], "W": ["XX...XX", "XX...XX", "XX...XX", "XX.X.XX", "XXXXXXX", "XXX.XXX", "XX...XX"],
             "Z": ["XXXXXX", "....XX", "...XX.", "..XX..", ".XX...", "XX....", "XXXXXX"], " ": Array(repeating: "...", count: 7),
         ]
@@ -254,7 +259,10 @@ private struct Tile<V: View>: View {
 struct SettingsPage: View {
     @ObservedObject var m: SettingsModel
     static let width: CGFloat = 780, inner: CGFloat = width - 48
+    /// So hoch ist alles auf einmal zu sehen.
+    static let height: CGFloat = 1187
     private var main: Color { Paint.main(m.ultra) }
+    private var say: Texts { Language.text }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -271,20 +279,20 @@ struct SettingsPage: View {
                 Hero(outfit: Outfit(look: m.hoverLook ?? m.look, costume: m.costumes ? .forDate(Date()) : .none), ultra: m.ultra, paused: m.paused).frame(width: 150, height: 60).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 9) {
                     PixelText("TIERCHEN", scale: 4, color: main)
-                    PixelText("EINSTELLUNGEN", scale: 2, color: Paint.soft)
+                    PixelText(say.settingsHead, scale: 2, color: Paint.soft)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 7) {
-                    Text("Vorführen").font(.system(size: 11)).foregroundStyle(Paint.soft)
+                    Text(say.demo).font(.system(size: 11)).foregroundStyle(Paint.soft)
                     HStack(spacing: 6) {
-                        Button("▶ ULTRACODE") { m.onShow?(.rock) }.help("Die Gitarren-Animation")
-                        Button("▶ AGENTS") { m.onShow?(.storm) }.help("Die Ultracode-Welt mit 0 bis 14 Agents")
-                        Button("▶ ALLES") { m.onShow?(.all) }.help("Alle Reaktionen nacheinander")
+                        Button("▶ ULTRACODE") { m.onShow?(.rock) }.help(say.demoRockHelp)
+                        Button("▶ " + say.demoAgents) { m.onShow?(.storm) }.help(say.demoAgentsHelp)
+                        Button("▶ " + say.demoAll) { m.onShow?(.all) }.help(say.demoAllHelp)
                     }.buttonStyle(PixelButton(main: main))
                 }
             }
             Strip(view: m.preview).frame(width: PreviewStrip.size.width, height: 30).padding(.horizontal, 16).padding(.vertical, 9).frame(maxWidth: .infinity).box(.black, edge: main, line: 3)
-            Text("So sieht deine Touch Bar gerade aus. Fahr über eine Kachel, um sie auszuprobieren.").font(.system(size: 11)).foregroundStyle(Paint.soft)
+            Text(say.previewHint).font(.system(size: 11)).foregroundStyle(Paint.soft)
         }
         .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 10)
         .background(Paint.back).overlay(alignment: .bottom) { Rectangle().fill(Paint.edge).frame(height: 2) }
@@ -292,25 +300,36 @@ struct SettingsPage: View {
 
     @ViewBuilder private var sections: some View {
         VStack(alignment: .leading, spacing: 18) {
-            section("AUSSEHEN") {
-                Button("Auf der Touch Bar aussuchen") { m.onShow?(.chooser) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(main)
+            section(say.languageHead) {
+                // Auch wer die eingestellte Sprache nicht versteht, soll diese Stelle finden.
+                Text(Language.allCases.filter { $0 != .current }.map(\.texts.language).joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(Paint.soft)
+            } content: {
+                HStack(spacing: 6) {
+                    ForEach([nil] + Language.allCases, id: \.self) { (l: Language?) in
+                        Button(l?.name.uppercased() ?? say.likeTheMac) { m.language = l }.buttonStyle(PixelButton(main: main, chosen: l == m.language))
+                            .accessibilityAddTraits(l == m.language ? .isSelected : []).spot("language.\(l?.rawValue ?? "auto")")
+                    }
+                }
+            }
+            section(say.lookHead) {
+                Button(say.pickOnTouchBar) { m.onShow?(.chooser) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(main)
             } content: {
                 HStack(spacing: 0) {
                     ForEach(Look.allCases, id: \.self) { l in
                         if l != Look.allCases.first { Spacer(minLength: 0) }
-                        Tile(id: "look.\(l)", name: l.name, chosen: l == m.look, main: main, size: CGSize(width: 112, height: 50), pick: { m.look = l }, hover: { m.hoverLook = $0 ? l : m.hoverLook == l ? nil : m.hoverLook }) {
+                        Tile(id: "look.\(l)", name: say.name(l), chosen: l == m.look, main: main, size: CGSize(width: 112, height: 50), pick: { m.look = l }, hover: { m.hoverLook = $0 ? l : m.hoverLook == l ? nil : m.hoverLook }) {
                             Canvas { g, s in g.withCGContext { Mascot.draw($0, bounds: CGRect(origin: .zero, size: s), .bereit, t: 0, outfit: Outfit(look: l, ultra: m.ultra)) } }.padding(6)
                         }
                     }
                 }
-                card { row("Verkleidung je nach Jahreszeit", "Weihnachtsmütze, Kürbis, Sonnenbrille und Partyhut", $m.costumes) }
+                card { row(say.costumes, say.costumesInfo, $m.costumes) }
             }
-            section("WELT") {
-                Button("▶ Wachsen lassen") { m.onShow?(.growth) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(main)
+            section(say.worldHead) {
+                Button("▶ " + say.letItGrow) { m.onShow?(.growth) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(main)
             } content: {
                 HStack(spacing: 12) {
                     ForEach(World.allCases, id: \.self) { k in
-                        Tile(id: "world.\(k)", name: k.name, chosen: k == m.world, main: main, size: CGSize(width: (Self.inner - 12) / 2, height: 46), pick: { m.world = k }, hover: { m.hoverWorld = $0 ? k : m.hoverWorld == k ? nil : m.hoverWorld }) {
+                        Tile(id: "world.\(k)", name: say.name(k), chosen: k == m.world, main: main, size: CGSize(width: (Self.inner - 12) / 2, height: 46), pick: { m.world = k }, hover: { m.hoverWorld = $0 ? k : m.hoverWorld == k ? nil : m.hoverWorld }) {
                             Canvas { g, s in g.withCGContext { c in
                                 let b = CGRect(origin: .zero, size: s), lawn = Lawn(part: 0.75, clock: 3), home = CGRect(x: 24, y: 0, width: s.height * 1.8, height: s.height)
                                 if k == .wiese { Meadow.draw(c, b, lawn, look: m.look) }
@@ -320,37 +339,37 @@ struct SettingsPage: View {
                         }
                     }
                 }
-                Text("Bei Ultracode ist immer die lila Welt zu sehen.").font(.system(size: 11)).foregroundStyle(Paint.soft)
+                Text(say.worldInfo).font(.system(size: 11)).foregroundStyle(Paint.soft)
             }
-            section("NUTZUNGSLIMIT") { EmptyView() } content: {
+            section(say.limitHead) { EmptyView() } content: {
                 card {
                     HStack(spacing: 24) {
-                        usage("5 Stunden", m.five.value, m.five.part, old: m.five.old)
-                        usage("Woche", weekText, m.week.part, old: m.week.old)
+                        usage(say.fiveHoursLong, m.five.value, m.five.part, old: m.five.old)
+                        usage(say.week, weekText, m.week.part, old: m.week.old)
                     }.padding(14)
                     line
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Wie oft aktualisieren?").font(.system(size: 13, weight: .medium))
+                            Text(say.howOften).font(.system(size: 13, weight: .medium))
                             Spacer()
-                            Button(m.busy ? "FRAGT …" : "JETZT") { m.onRefresh?() }.buttonStyle(PixelButton(main: main)).disabled(m.busy || m.pace == .aus).opacity(m.pace == .aus ? 0.4 : 1)
+                            Button(m.busy ? say.asking : say.now) { m.onRefresh?() }.buttonStyle(PixelButton(main: main)).disabled(m.busy || m.pace == .aus).opacity(m.pace == .aus ? 0.4 : 1)
                         }
                         HStack(spacing: 6) {
                             ForEach(LimitPace.allCases, id: \.self) { p in
-                                Button(p.name) { m.pace = p }.buttonStyle(PixelButton(main: main, chosen: p == m.pace)).accessibilityAddTraits(p == m.pace ? .isSelected : []).spot("pace.\(p)")
+                                Button(say.name(p)) { m.pace = p }.buttonStyle(PixelButton(main: main, chosen: p == m.pace)).accessibilityAddTraits(p == m.pace ? .isSelected : []).spot("pace.\(p)")
                             }
                         }
-                        Text(m.pace.info).font(.system(size: 12)).foregroundStyle(Paint.soft).lineLimit(2, reservesSpace: true)
+                        Text(say.info(m.pace)).font(.system(size: 12)).foregroundStyle(Paint.soft).lineLimit(2, reservesSpace: true)
                         Text(m.note).font(.system(size: 11, design: .monospaced)).foregroundStyle(main)
                     }.padding(14)
                     line
-                    row("Zusätzlich nach jeder Antwort", "Höchstens alle 2 Minuten", $m.afterAnswer).disabled(m.pace == .aus).opacity(m.pace == .aus ? 0.4 : 1)
+                    row(say.afterAnswer, say.afterAnswerInfo, $m.afterAnswer).disabled(m.pace == .aus).opacity(m.pace == .aus ? 0.4 : 1)
                 }
-                Text("Grafik für das Wochenlimit").font(.system(size: 13, weight: .medium)).padding(.top, 4)
+                Text(say.weekPicture).font(.system(size: 13, weight: .medium)).padding(.top, 4)
                 HStack(spacing: 0) {
                     ForEach(WeekArt.allCases, id: \.self) { a in
                         if a != WeekArt.allCases.first { Spacer(minLength: 0) }
-                        Tile(id: "week.\(a)", name: a.short, chosen: a == m.weekArt, main: main, size: CGSize(width: 96, height: 46), pick: { m.weekArt = a }, hover: { m.hoverWeek = $0 ? a : m.hoverWeek == a ? nil : m.hoverWeek }) {
+                        Tile(id: "week.\(a)", name: say.name(a), chosen: a == m.weekArt, main: main, size: CGSize(width: 96, height: 46), pick: { m.weekArt = a }, hover: { m.hoverWeek = $0 ? a : m.hoverWeek == a ? nil : m.hoverWeek }) {
                             Canvas { g, _ in g.withCGContext { a.draw($0, CGRect(x: 0, y: 0, width: 54, height: 30), m.week, t: 1.2, ultra: m.ultra) } }.frame(width: 54, height: 30)
                         }
                     }
@@ -358,17 +377,17 @@ struct SettingsPage: View {
             }
             section("TOUCH BAR") { EmptyView() } content: {
                 card {
-                    row("Leiste immer groß anzeigen", "Mit dem ✕ links daneben wird sie klein, mit Antippen wieder groß", $m.expanded).spot("expanded")
+                    row(say.alwaysBig, say.alwaysBigInfo, $m.expanded).spot("expanded")
                     line
-                    row("Kleines Tierchen ohne Wort, dafür größer", nil, $m.big)
+                    row(say.withoutWord, nil, $m.big)
                     line
-                    row("Bei Start und Ende einer Antwort kurz groß werden", "Gilt, wenn die Leiste klein ist", $m.flashes)
+                    row(say.flashes, say.flashesInfo, $m.flashes)
                 }
             }
         }
     }
 
-    private var weekText: String { m.week.part.map { "\(Int(($0 * 100).rounded())) %" + (m.week.until.flatMap { WeekArt.days[$0] }.map { " · bis " + $0 } ?? "") } ?? "–" }
+    private var weekText: String { m.week.part.map { say.percent(Int(($0 * 100).rounded())) + (m.week.until.map { say.until(day: say.days[$0]) } ?? "") } ?? "–" }
     private var line: some View { Rectangle().fill(Paint.edge).frame(height: 1).padding(.horizontal, 3) }
 
     private func section<A: View, V: View>(_ title: String, @ViewBuilder side: () -> A, @ViewBuilder content: () -> V) -> some View {
@@ -414,7 +433,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     static func make(_ model: SettingsModel, height: CGFloat) -> NSWindow {
         let w = PageWindow(contentRect: NSRect(x: 0, y: 0, width: SettingsPage.width, height: height), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        w.title = "Touchbar-Tierchen – Einstellungen"
+        w.title = Language.text.windowTitle
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.isMovableByWindowBackground = true
@@ -435,7 +454,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             let front = NSWorkspace.shared.frontmostApplication
             before = front == .current ? nil : front
             model.sync()
-            let w = Self.make(model, height: min(1118, (NSScreen.main?.visibleFrame.height ?? 800) - 60))
+            let w = Self.make(model, height: min(SettingsPage.height, (NSScreen.main?.visibleFrame.height ?? 800) - 60))
             w.delegate = self
             w.center()
             window = w
@@ -443,6 +462,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+
+    static func translate(_ w: NSWindow?) { w?.title = Language.text.windowTitle }
+    func translate() { Self.translate(window) }
 
     func windowDidChangeOcclusionState(_ n: Notification) { if let window { model.paused = !window.occlusionState.contains(.visible) } }
 

@@ -8,7 +8,7 @@ A small pixel animal for the MacBook Touch Bar that acts out what Claude is doin
 
 ![The Touch Bar while Claude works on a project](docs/images/touch-bar.gif)
 
-My MacBook Pro still has a Touch Bar, and the Claude desktop app leaves it empty. I wanted to see out of the corner of my eye whether Claude was still working or waiting for an answer, so now an animal lives there. "Tierchen" is German for "little animal". The text in the app is German too.
+My MacBook Pro still has a Touch Bar, and the Claude desktop app leaves it empty. I wanted to see out of the corner of my eye whether Claude was still working or waiting for an answer, so now an animal lives there. "Tierchen" is German for "little animal". The app itself speaks English, German, Spanish and French.
 
 ## What it shows
 
@@ -38,7 +38,7 @@ The ✕ closes the wide bar. The animal then moves into the little window until 
 
 When Claude asks you to choose between options, they appear as buttons.
 
-If it needs permission to run a command, open a web page, search the web or read a file, the bar shows the full command or address. You have to hold "Erlauben" (allow) for 0.7 seconds, so brushing against it does nothing. If the text is too long, has a line break or contains unusual characters, there is no allow button and you have to open the chat. File changes and connected services never get one, because the bar can't show what exactly would happen.
+If it needs permission to run a command, open a web page, search the web or read a file, the bar shows the full command or address. You have to keep your finger on "Hold to allow" for 0.7 seconds, so brushing against it does nothing. If the text is too long, has a line break or contains unusual characters, there is no allow button and you have to open the chat. File changes and connected services never get one, because the bar can't show what exactly would happen.
 
 The dialog in Claude still works as usual, so you can answer there instead.
 
@@ -61,9 +61,13 @@ The install script copies the app to `~/Applications`, makes it start at login a
 
 ## Settings
 
-Click the animal in the menu bar and choose "Einstellungen …". The strip at the top is a live copy of your Touch Bar, and hovering over a tile tries it out before you pick it. There are six styles. A new install starts with Pixel, while the pictures here show Klassik.
+Click the animal in the menu bar and choose "Settings…". The strip at the top is a live copy of your Touch Bar, and hovering over a tile tries it out before you pick it. There are six styles. A new install starts with Pixel, while the pictures here show Classic.
 
 ![The settings window](docs/images/settings.png)
+
+The app starts in the language of your Mac, or in English if it doesn't speak that one. You can pick another language at the top of the settings, and the bar, the window and the menu switch right away.
+
+![The bar in English, German, Spanish and French](docs/images/languages.png)
 
 ## How it works
 
@@ -78,12 +82,12 @@ Only Claude Code reports what it's doing, so this works for the Code tab and not
 ## Known problems
 
 - There is no public API for putting something on the Touch Bar while another app is in front. The app uses the same private one as [MTMR](https://github.com/Toxblh/MTMR) and [Pock](https://github.com/pock/pock), and a macOS update could break it.
-- While Claude writes a long answer, Claude Code sends nothing. Until the text arrives, the bar says "denkt nach" (thinking) and after 25 seconds "tüftelt am nächsten Schritt" (puzzling over the next step).
+- While Claude writes a long answer, Claude Code sends nothing. Until the text arrives, the bar says "thinking" and after 25 seconds "working out the next step".
 - I have only seen some of the reactions in tests so far, such as the ones for being offline or having to log in again.
 
 ## Development
 
-`scripts/test.sh` runs about 2,300 checks and saves the pictures it draws along the way in `build/images`. You don't need a Touch Bar for it. [CONTRIBUTING.md](CONTRIBUTING.md) lists what is in which file.
+`scripts/test.sh` runs about 3,900 checks and saves the pictures it draws along the way in `build/images`. You don't need a Touch Bar for it. [CONTRIBUTING.md](CONTRIBUTING.md) lists what is in which file.
 
 ## Credits
 
