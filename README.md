@@ -62,7 +62,7 @@ The dialog in Claude still works as usual, so you can answer there instead.
 
 ## Install
 
-You need a MacBook Pro with a Touch Bar, the Claude desktop app and Xcode 15 or later. The app is built for macOS 13 and later, but I have only run it on a 16-inch from 2019 with macOS 26.
+You need a MacBook Pro with a Touch Bar, the Claude desktop app and Xcode 15 or later. The app is built for macOS 13 and later, but I have only run it on a 16-inch from 2019 with macOS Tahoe26.
 
 ```sh
 git clone https://github.com/p6w5d99t8n-collab/Claude-Touch-bar-integration.git
