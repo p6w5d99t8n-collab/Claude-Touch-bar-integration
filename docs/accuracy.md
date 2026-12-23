@@ -33,7 +33,7 @@ The mistakes that were fixed are now covered by tests, see `bigTest` in `Tests/T
 ## Known limitations
 
 - Claude Code sends nothing while Claude is writing a long answer. The speech bubble only appears once the text is there.
-- Servers and other things that never finish don't count as still running. Otherwise the animal would never be done.
+- Servers and other things that never finish don't count as still running. Otherwise the pet would never be done.
 - "Still building in the background" after an answer has only been simulated.
 - Some connected services (MCP servers) report an ID instead of a name, so the app has to go by the name of the tool. Small calls, such as reading the units from a fitness service, then look like reading a file.
 - When many short steps follow each other, each one may be visible for only 0.05 seconds. I'm leaving it that way.

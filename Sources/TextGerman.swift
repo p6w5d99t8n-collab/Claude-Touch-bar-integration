@@ -24,7 +24,7 @@ struct German: Texts {
         case .startet: return ("startet", "startet ein Programm")
         case .surft: return ("surft", "liest eine Webseite")
         case .recherchiert: return ("im Web", "recherchiert im Web")
-        case .delegiert: return ("Team", "lässt Helfer arbeiten")
+        case .delegiert: return ("Team", "lässt Agents arbeiten")
         case .browst: return ("klickt", "bedient den Browser")
         case .steuert: return ("steuert", "steuert ein Programm am Mac")
         case .iphone: return ("iPhone", "testet auf dem iPhone-Simulator")
@@ -103,7 +103,7 @@ struct German: Texts {
         default: return "arbeitet im Hintergrund weiter"
         }
     }
-    func agents(_ n: Int) -> String { "lässt \(n) Helfer arbeiten" }
+    func agents(_ n: Int) -> String { "lässt \(n) Agents arbeiten" }
     let quickNote = "sagt dir kurz Bescheid"
     func slow(_ what: String) -> String { what + ", dauert etwas" }
     func finished(_ what: String, after duration: String) -> String { what + " · nach " + duration }
@@ -173,7 +173,7 @@ struct German: Texts {
     let sizeBig = "Größe: groß", sizeWord = "Größe: mit Wort"
 
     let settingsHead = "EINSTELLUNGEN", languageHead = "SPRACHE", lookHead = "AUSSEHEN", worldHead = "WELT", limitHead = "NUTZUNGSLIMIT"
-    let windowTitle = "Touchbar-Tierchen – Einstellungen", previewLabel = "Vorschau der Touch Bar"
+    let appName = "Helfer", petHead = "HELFER", windowTitle = "Helfer – Einstellungen", previewLabel = "Vorschau der Touch Bar"
     let previewHint = "So sieht deine Touch Bar gerade aus. Fahr über eine Kachel, um sie auszuprobieren."
     let language = "Sprache", likeTheMac = "WIE DER MAC"
     let demo = "Vorführen", demoAll = "ALLES"
@@ -186,7 +186,7 @@ struct German: Texts {
     let afterAnswer = "Zusätzlich nach jeder Antwort", afterAnswerInfo = "Höchstens alle 2 Minuten"
     let weekPicture = "Grafik für das Wochenlimit"
     let alwaysBig = "Leiste immer groß anzeigen", alwaysBigInfo = "Mit dem ✕ links daneben wird sie klein, mit Antippen wieder groß"
-    let withoutWord = "Kleines Tierchen ohne Wort, dafür größer"
+    let withoutWord = "Kleiner Helfer ohne Wort, dafür größer"
     let flashes = "Bei Start und Ende einer Antwort kurz groß werden", flashesInfo = "Gilt, wenn die Leiste klein ist"
 
     func asked(_ clock: String) -> String { "Zuletzt um " + clock }
@@ -195,7 +195,7 @@ struct German: Texts {
     func nextTime(_ clock: String) -> String { " · das nächste Mal gegen " + clock }
     func currentPace(_ minutes: Int) -> String { " · gerade alle \(minutes) Minuten" }
 
-    let noSession = "Keine Claude-Sitzung aktiv", openSettings = "Einstellungen …", showAgain = "Tierchen neu anzeigen"
+    let noSession = "Keine Claude-Sitzung aktiv", openSettings = "Einstellungen …", showAgain = "Helfer neu anzeigen"
     let hide = "Ausblenden, bis Claude neu startet", quit = "Ganz beenden"
     let noTouchBar = "Diese macOS-Version stellt die nötige Touch-Bar-Schnittstelle nicht bereit."
     func noConnection(_ why: String) -> String { "Verbindung zu Claude nicht möglich: " + why }

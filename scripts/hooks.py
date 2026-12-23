@@ -5,7 +5,8 @@ Other settings and other people's hooks stay as they are. Every change leaves a 
 """
 import json, os, shutil, sys, tempfile, time
 
-MARK = "Touchbar-Tierchen.app/Contents/MacOS/tierchen-hook"
+# The second one is from versions 1.0 and 1.1, when the app had another name.
+MARKS = ["TouchPet.app/Contents/MacOS/touchpet-hook", "Touchbar-Tierchen.app/Contents/MacOS/tierchen-hook"]
 EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "MessageDisplay",
           "PermissionDenied", "Notification", "Stop", "StopFailure", "Interrupt", "SessionEnd", "SubagentStart", "SubagentStop",
           "PreCompact", "PostCompact"]
@@ -13,7 +14,7 @@ BACKGROUND = ["PostToolBatch", "MessageDisplay"]
 
 
 def ours(hook):
-    return MARK in str(hook.get("command", ""))
+    return any(m in str(hook.get("command", "")) for m in MARKS)
 
 
 def without_ours(hooks):
@@ -45,7 +46,7 @@ def with_ours(hooks, program):
 
 
 def main():
-    path = os.path.realpath(os.environ.get("TIERCHEN_SETTINGS") or os.path.expanduser("~/.claude/settings.json"))
+    path = os.path.realpath(os.environ.get("TOUCHPET_SETTINGS") or os.path.expanduser("~/.claude/settings.json"))
     old = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
     data = json.loads(old) if old.strip() else {}
     if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
@@ -61,7 +62,7 @@ def main():
     mode = 0o600
     if old:
         mode = os.stat(path).st_mode & 0o777
-        backup = path + ".before-tierchen-" + time.strftime("%Y%m%d-%H%M%S")
+        backup = path + ".before-touch-pet-" + time.strftime("%Y%m%d-%H%M%S")
         shutil.copy2(path, backup)
         print("Backup:", backup)
     os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -129,7 +129,7 @@ func logic() {
     check(p.sessions["s1"]!.reaction(t) == .denkt, "nach dem Ablehnen: denken")
     pre("3", "Agent", [:]); p.handle(event("SubagentStart", agent: "h1"), app: "-") { _ in }; p.handle(event("SubagentStart", agent: "h2"), app: "-") { _ in }
     pre("4", "Read", ["file_path": "/b"], agent: "h1")
-    check(p.sessions["s1"]!.reaction(t) == .delegiert && Words.long(p.sessions["s1"]!, .delegiert, now: t).hasPrefix("lässt 2 Helfer arbeiten"), "Team")
+    check(p.sessions["s1"]!.reaction(t) == .delegiert && Words.long(p.sessions["s1"]!, .delegiert, now: t).hasPrefix("lässt 2 Agents arbeiten"), "Team")
     pre("4", "Read", ["file_path": "/b"], "PostToolUse", agent: "h1")
     check(p.sessions["s1"]!.reaction(t) == .delegiert, "Team bleibt")
     for h in ["h1", "h2"] { p.handle(event("SubagentStop", agent: h), app: "-") { _ in } }
@@ -196,7 +196,7 @@ func logic() {
     check(r5.called == 0 && s.asks.count == 1, "parallele Werkzeuge")
     s.hangUp(a5!.id)
     check(s.asks.isEmpty && r5.called == 0, "aufgelegt")
-    // In Claude selbst erlaubt: Danach läuft der Befehl, und das Tierchen wartet nicht mehr auf dich
+    // In Claude selbst erlaubt: Danach läuft der Befehl, und das Tier wartet nicht mehr auf dich
     _ = send(event("PreToolUse", tool: "Bash", input: ["command": "npm test"], extra: ["tool_use_id": "u9"]))
     let (a6, _) = send(event("PermissionRequest", tool: "Bash", input: ["command": "npm test"]))
     t += 90
@@ -246,7 +246,7 @@ func logic() {
 
 /// Kontext, Limit und Ultracode aus den Dateien und Texten von Claude Code.
 func values() {
-    let fm = FileManager.default, dir = NSTemporaryDirectory() + "tierchen-werte-" + UUID().uuidString
+    let fm = FileManager.default, dir = NSTemporaryDirectory() + "touchpet-werte-" + UUID().uuidString
     defer { try? fm.removeItem(atPath: dir) }
     try! fm.createDirectory(atPath: dir + "/projekte/p", withIntermediateDirectories: true)
     let root = dir + "/projekte/", file = root + "p/a.jsonl"
@@ -448,7 +448,7 @@ func agents() {
     tell("PostToolUse", tool: "Agent"); tell("Stop"); t += 3
     check(s.sessions["s1"]!.reaction(t) == .delegiert, "nicht fertig, solange Agents arbeiten")
     t += 10
-    check(s.sessions["s1"]!.reaction(t) == .delegiert && Words.long(s.sessions["s1"]!, .delegiert, now: t) == "lässt 2 Helfer arbeiten", "Agents im Hintergrund: Team statt fertig")
+    check(s.sessions["s1"]!.reaction(t) == .delegiert && Words.long(s.sessions["s1"]!, .delegiert, now: t) == "lässt 2 Agents arbeiten", "Agents im Hintergrund: Team statt fertig")
     s.markSeen("s1"); t += 1000
     check(s.sessions["s1"]!.reaction(t) == .delegiert, "schläft nicht, solange Agents arbeiten")
     tell("SubagentStop", "a2"); tell("SubagentStop", "a3")
@@ -556,7 +556,7 @@ func smallWindow(to dir: String) {
     }
     func bodies(_ d: [UInt8]) -> Int { stride(from: 0, to: d.count, by: 4).filter { d[$0] == 229 && d[$0 + 1] == 128 && d[$0 + 2] == 90 }.count }
     let crowd = [3, 7, 14].map { n in bodies(shot("klein-agents-\(n)") { $0.inside = .race; $0.ultracode = true; $0.agents = n }) }
-    check(crowd[0] > 150 && crowd[1] > crowd[0] * 17 / 10 && crowd[2] > crowd[0] * 26 / 10, "ein, zwei, drei Tierchen: \(crowd)")
+    check(crowd[0] > 150 && crowd[1] > crowd[0] * 17 / 10 && crowd[2] > crowd[0] * 26 / 10, "ein, zwei, drei Tiere: \(crowd)")
     func colored(_ d: [UInt8]) -> Int {
         var n = 0
         for i in stride(from: 0, to: d.count, by: 4) { let sum: Int = Int(d[i]) + Int(d[i + 1]) + Int(d[i + 2]); if sum > 60 { n += 1 } }
@@ -589,7 +589,7 @@ func smallWindow(to dir: String) {
         check(drink(0.14, ultra: !ultra, r, g, b) == 0 && drink(nil, ultra: ultra, r, g, b) == 0, "\(name) nur im eigenen Zustand, ohne Wert leer")
     }
     let animal = shot { $0.setReaction(.liest) }
-    check(animal != shot { $0.inside = .week } && bodies(animal) == 0, "bei geschlossener Leiste das große Tierchen")
+    check(animal != shot { $0.inside = .week } && bodies(animal) == 0, "bei geschlossener Leiste das große Tier")
 }
 
 func connection(hook: String, strangerHook: String) {
@@ -640,7 +640,7 @@ func connection(hook: String, strangerHook: String) {
     check(store.asks.isEmpty && hungUp == 1, "beendeter Hook räumt die Anfrage weg")
 
     // App nicht da: Hook endet sofort und stumm
-    let (p4, o4) = run(event("PermissionRequest", tool: "Bash", input: ["command": "ls"]), wait: true, env: ["TIERCHEN_DIR": "/nonexistent"])
+    let (p4, o4) = run(event("PermissionRequest", tool: "Bash", input: ["command": "ls"]), wait: true, env: ["TOUCHPET_DIR": "/nonexistent"])
     spin(2) { !p4.isRunning }
     check(!p4.isRunning && p4.terminationStatus == 0 && o4.fileHandleForReading.readDataToEndOfFile().isEmpty, "ohne App passiert nichts")
 
@@ -709,10 +709,10 @@ func images(to dir: String) {
             else { check((off == on) == signals.contains(r), "\(l.rawValue)/\(r.rawValue): Ultracode-Akzent \(off == on ? "fehlt" : "unerwartet")") }
             if let other = seen[on[2]] { check(false, "\(l.rawValue): \(r.rawValue) sieht bei Ultracode aus wie \(other.rawValue)") }
             seen[on[2]] = r
-            // Das Tierchen selbst bleibt orange (in diesen drei Szenen haben auch Requisiten seine Farbe).
+            // Das Tier selbst bleibt orange (in diesen drei Szenen haben auch Requisiten seine Farbe).
             if l == .klassik, ![.denkt, .delegiert, .fragt].contains(r) {
                 let a = off.map { count($0, Ink.body.rgb) }.reduce(0, +), b = on.map { count($0, Ink.body.rgb) }.reduce(0, +)
-                check(Double(b) > Double(a) * 0.94, "\(r.rawValue): Tierchen verliert bei Ultracode seine Farbe \(a) → \(b)")
+                check(Double(b) > Double(a) * 0.94, "\(r.rawValue): Tier verliert bei Ultracode seine Farbe \(a) → \(b)")
             }
         }
     }
@@ -861,7 +861,7 @@ func images(to dir: String) {
         }
     }
 
-    // Schrift, Balken und Tierchen bleiben gleich, egal wie viele Agents arbeiten
+    // Schrift, Balken und Tier bleiben gleich, egal wie viele Agents arbeiten
     func shot(_ n: Int, _ r: Reaction = .delegiert) -> Data {
         let v = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30))
         v.gauges = [Gauge(label: "Kontext", value: "268k / 1M", part: 0.268), Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29, old: true)]
@@ -928,7 +928,7 @@ func images(to dir: String) {
     same("Status", 124..<420, 30..<60, least: 80) { r, g, b in r == g && g == b && abs(r - 219) < 3 }
     same("Balken", 700..<1232, 38..<52, least: 3000) { r, g, b in (r == g && g == b && abs(r - 61) < 2) || (abs(r - 176) < 3 && abs(g - 97) < 3 && b > 252) }
     same("Werte", 700..<1232, 4..<32, least: 100) { r, g, b in r == g && g == b && (abs(r - 242) < 3 || abs(r - 115) < 2) }
-    same("Tierchen", 2..<110, 0..<60, least: 800) { r, g, b in abs(r - 221) < 2 && abs(g - 122) < 2 && abs(b - 87) < 2 }
+    same("Tier", 2..<110, 0..<60, least: 800) { r, g, b in abs(r - 221) < 2 && abs(g - 122) < 2 && abs(b - 87) < 2 }
     same("Helfer am Rand", 2..<40, 30..<60, least: 60) { r, g, b in abs(r - 176) < 2 && abs(g - 97) < 2 && b > 253 }
 
     for r in Reaction.allCases {
@@ -987,9 +987,9 @@ func images(to dir: String) {
     check(limits.min()! >= 4, "Limit: mindestens \(limits.min()!) Punkte Abstand")
     let fills = [200_000, 1_000_000].flatMap { size in stride(from: 0, through: size, by: 1000).map { gap(.context(used: $0, size: size, compact: nil), 0) } }
     check(fills.min()! >= 4, "Kontext: mindestens \(fills.min()!) Punkte Abstand")
-    // Auf das Tierchen getippt freut es sich, daneben öffnet sich der Chat
+    // Auf das Tier getippt freut es sich, daneben öffnet sich der Chat
     func hit(_ v: BarView, _ x: CGFloat) -> Action? { v.zones.first { $0.rect.insetBy(dx: -3, dy: -10).contains(CGPoint(x: x, y: 15)) }?.action }
-    check([2, 28, 54].allSatisfy { hit(plain, $0) == .pet } && [66, 200, 400, 610].allSatisfy { hit(plain, $0) == .open }, "Tierchen und Rest getrennt")
+    check([2, 28, 54].allSatisfy { hit(plain, $0) == .pet } && [66, 200, 400, 610].allSatisfy { hit(plain, $0) == .open }, "Tier und Rest getrennt")
     check(!asking.zones.contains { $0.action == .pet }, "bei Fragen kein Kitzeln")
     var petted = 0, opened = 0
     plain.onPet = { petted += 1 }; plain.onOpen = { opened += 1 }
@@ -1153,7 +1153,7 @@ func languages(to dir: String) {
             check(s.allSatisfy { WeekArt.small[$0] != nil } && WeekArt.width(s, WeekArt.small) <= (s.contains(" ") ? 24 : 22), "\(l): \(s) im kleinen Fenster")
         }
         check(t.days.count == 7 && Set(t.days).count == 7 && t.shortDays.count == 7 && Set(t.shortDays).count == 7, "\(l): Wochentage")
-        for s in [t.settingsHead, t.languageHead, t.lookHead, t.worldHead, t.limitHead] { check(s.allSatisfy { PixelText.glyphs[$0] != nil }, "\(l): Überschrift \(s)") }
+        for s in [t.petHead, t.settingsHead, t.languageHead, t.lookHead, t.worldHead, t.limitHead] { check(s.allSatisfy { PixelText.glyphs[$0] != nil }, "\(l): Überschrift \(s)") }
 
         // Einstellungsfenster: Reihen aus Tasten bleiben auf der Karte, Erklärungen auf zwei Zeilen
         let inner = SettingsPage.inner
@@ -1241,6 +1241,10 @@ func languages(to dir: String) {
         RunLoop.main.run(until: Date() + 1)
         save(w.contentView!, "einstellungen")
         check(w.title == t.windowTitle, "\(l): Fenstertitel")
+        let page = w.contentView!, photo = page.bitmapImageRepForCachingDisplay(in: page.bounds)!
+        page.cacheDisplay(in: page.bounds, to: photo)
+        let k = photo.pixelsWide / Int(page.bounds.width), ground = photo.colorAt(x: 2, y: 40 * k)
+        check((30 * k..<90 * k).allSatisfy { y in (Array(0..<23 * k) + Array(757 * k..<780 * k)).allSatisfy { photo.colorAt(x: $0, y: y) == ground } }, "\(l): Der Kopf des Fensters ragt über den Rand")
         w.orderOut(nil)
     }
     UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)

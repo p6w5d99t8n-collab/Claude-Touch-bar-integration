@@ -47,7 +47,7 @@ struct Session {
         return now.timeIntervalSince(behindSince) < 2 * 3600 ? behind.first : nil
     }
 
-    /// Was das Tierchen gerade zeigen soll.
+    /// Was das Tier gerade zeigen soll.
     func reaction(_ now: Date) -> Reaction {
         let age = now.timeIntervalSince(since)
         if activity == .waiting {
@@ -83,7 +83,7 @@ struct Session {
     }
 }
 
-/// Was das Tierchen in seiner Freizeit macht: meist stehen, ab und zu ein Kunststück, dann einschlafen.
+/// Was das Tier in seiner Freizeit macht: meist stehen, ab und zu ein Kunststück, dann einschlafen.
 enum Leisure {
     static func reaction(since: Date, now: Date, calendar: Calendar = .current) -> Reaction {
         let age = max(0, now.timeIntervalSince(since)), hour = calendar.component(.hour, from: now)
@@ -245,7 +245,7 @@ final class Store {
             s.since = t
             moment(.losGehts, 1.7)
         case "PreToolUse":
-            // Was Helfer im Einzelnen tun, zeigt das Tierchen nicht: Es steht für Claude selbst.
+            // Was Helfer im Einzelnen tun, zeigt das Tier nicht: Es steht für Claude selbst.
             guard agent == nil else {
                 if !late, s.activity == .waiting, !asks.contains(where: { $0.session == sid }) { afterTool() }
                 break

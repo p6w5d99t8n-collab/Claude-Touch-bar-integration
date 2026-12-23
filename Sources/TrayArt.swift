@@ -1,7 +1,7 @@
 import Cocoa
 
 // Das kleine Fenster neben der Helligkeit, solange die große Leiste offen ist:
-// Bei Ultracode mit laufenden Agents rennen dort bis zu drei kleine Tierchen, sonst zeigt es das Wochenlimit.
+// Bei Ultracode mit laufenden Agents rennen dort bis zu drei kleine Tiere, sonst zeigt es das Wochenlimit.
 
 /// Die rennenden Agents. Alle rennen nebeneinander nach rechts, und ab und zu überholt einer seinen Vordermann:
 /// Er springt auf die nächste Plattform, läuft oben etwas schneller und springt vor dem anderen wieder hinunter.

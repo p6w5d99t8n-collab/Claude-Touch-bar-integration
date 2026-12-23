@@ -1,6 +1,6 @@
 import Cocoa
 
-// Alles, was auf der Touch Bar zu sehen ist: das kleine Tierchen und die aufgeklappte Leiste.
+// Alles, was auf der Touch Bar zu sehen ist: das kleine Tier und die aufgeklappte Leiste.
 
 private let clay = NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
 
@@ -11,7 +11,7 @@ enum Settings {
         get { d.string(forKey: "look").flatMap(Look.init) ?? .pixel }
         set { d.set(newValue.rawValue, forKey: "look") }
     }
-    /// Großes Tierchen ohne Wort darunter.
+    /// Großes Tier ohne Wort darunter.
     static var big: Bool { get { d.bool(forKey: "big") } set { d.set(newValue, forKey: "big") } }
     static var costumes: Bool { get { d.object(forKey: "costumes") as? Bool ?? true } set { d.set(newValue, forKey: "costumes") } }
     /// Große Leiste immer offen; mit ✕ wird sie klein.
@@ -32,7 +32,7 @@ enum Settings {
     static var outfit: Outfit { Outfit(look: look, costume: costumes ? .forDate(Date()) : .none) }
 }
 
-/// Zeichnet das Tierchen und plant selbst das nächste nötige Bild.
+/// Zeichnet das Tier und plant selbst das nächste nötige Bild.
 class AnimatedView: NSView {
     private(set) var reaction = Reaction.bereit
     var outfit = Outfit() { didSet { needsDisplay = true } }
@@ -45,7 +45,7 @@ class AnimatedView: NSView {
     private var grown = Lawn()
     var lawn: Lawn { frozen.map { Lawn(part: meadow ?? 0, clock: $0) } ?? grown }
     var hasWorld: Bool { ultracode || meadow != nil }
-    /// Im Sturm und im hohen Gras bekommt das Tierchen einen dunklen Rand, damit es sich vom hellen Hintergrund abhebt.
+    /// Im Sturm und im hohen Gras bekommt das Tier einen dunklen Rand, damit es sich vom hellen Hintergrund abhebt.
     var dressed: Outfit { var o = outfit; o.ultra = ultracode; o.rim = ultracode ? min(1, weather.power * 2.5) : meadow != nil ? min(1, lawn.part * 3) : 0; return o }
     var count = 2
     private var start = CACurrentMediaTime()
@@ -57,7 +57,7 @@ class AnimatedView: NSView {
 
     override var isFlipped: Bool { true }
     var time: Double { frozen ?? CACurrentMediaTime() - start }
-    /// Die Ultracode-Welt läuft über einen Szenenwechsel hinweg weiter. Steht das Tierchen still und ist kein Agent da, steht auch sie.
+    /// Die Ultracode-Welt läuft über einen Szenenwechsel hinweg weiter. Steht das Tier still und ist kein Agent da, steht auch sie.
     private var sky = Weather()
     var weather: Weather { frozen.map { Weather(power: Weather.power(agents: agents), clock: $0) } ?? sky }
     private var worldFrame: Double? { ultracode ? sky.nextFrame(agents: agents) : meadow.flatMap { grown.nextFrame(goal: $0) } }
@@ -80,7 +80,7 @@ class AnimatedView: NSView {
         schedule()
     }
 
-    /// Etwas anderes als das Tierchen bewegt sich gerade (z. B. der Füllbalken beim Halten).
+    /// Etwas anderes als das Tier bewegt sich gerade (z. B. der Füllbalken beim Halten).
     var extraFrame: Double? { nil }
     /// Sekunden bis zum nächsten nötigen Bild; nil = steht still.
     var nextFrame: Double? { [extraFrame, worldFrame, Mascot.nextFrame(reaction, time)].compactMap { $0 }.min() }
@@ -99,7 +99,7 @@ class AnimatedView: NSView {
     }
 }
 
-/// Das kleine Fenster neben Helligkeit und Lautstärke: rennende Agents, das Wochenlimit oder, wenn die große Leiste zu ist, das Tierchen.
+/// Das kleine Fenster neben Helligkeit und Lautstärke: rennende Agents, das Wochenlimit oder, wenn die große Leiste zu ist, das Tier.
 final class TrayView: AnimatedView {
     static let size = NSSize(width: 54, height: 30)
     var big = false { didSet { needsDisplay = true } }
@@ -201,7 +201,7 @@ final class BarView: AnimatedView {
     var now: () -> Date = { Date() }
 
     var onOpen: (() -> Void)?
-    /// Das Tierchen wurde angetippt.
+    /// Das Tier wurde angetippt.
     var onPet: (() -> Void)?
     var onClose: (() -> Void)?
     var onAnswer: ((Ask, [[Int]]) -> Void)?
@@ -628,7 +628,7 @@ enum Rock {
             RGB(0x5B1FC0).cg(0.55 + 0.35 * hit), RGB(0x8A2BE2).cg(0.30 + 0.25 * hit), RGB(0x2A0A5E).cg(0.35)] as CFArray, locations: [0, 0.45, 1])!
         c.drawLinearGradient(glow, start: .zero, end: CGPoint(x: b.width, y: 0), options: [])
 
-        // Hinter dem Tierchen bleibt es dunkel, sonst geht die lila Gitarre unter.
+        // Hinter dem Tier bleibt es dunkel, sonst geht die lila Gitarre unter.
         let shade = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [RGB(0x07010F).cg(), RGB(0x07010F).cg(0)] as CFArray, locations: [0, 1])!
         c.drawLinearGradient(shade, start: CGPoint(x: from, y: 0), end: CGPoint(x: from + 45, y: 0), options: [.drawsBeforeStartLocation])
 
@@ -654,7 +654,7 @@ enum Rock {
             let x = (b.width * spots[k % spots.count]).rounded(), y: CGFloat = 1
             c.setFillColor(RGB(0xEBD9FF).cg())
             if pixel {
-                // Derselbe Blitz wie neben dem Tierchen, nur größer.
+                // Derselbe Blitz wie neben dem Tier, nur größer.
                 for (j, row) in Stage.boltRows.enumerated() { for (i, ch) in row.enumerated() where ch == "X" { c.fill(CGRect(x: x + CGFloat(i) * 3.5, y: y + CGFloat(j) * 3.5, width: 3.5, height: 3.5)) } }
             } else {
                 let pts: [(CGFloat, CGFloat)] = [(6, 0), (17, 0), (10, 11), (19, 11), (1, 28), (7, 15), (0, 15)]

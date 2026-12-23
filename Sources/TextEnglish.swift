@@ -179,7 +179,7 @@ struct English: Texts {
     let sizeBig = "Size: large", sizeWord = "Size: with word"
 
     let settingsHead = "SETTINGS", languageHead = "LANGUAGE", lookHead = "STYLE", worldHead = "WORLD", limitHead = "USAGE LIMIT"
-    let windowTitle = "Touchbar-Tierchen – Settings", previewLabel = "Touch Bar preview"
+    let appName = "Touch Pet", petHead = "PET", windowTitle = "Touch Pet – Settings", previewLabel = "Touch Bar preview"
     let previewHint = "This is your Touch Bar right now. Point at a tile to try it out."
     let language = "Language", likeTheMac = "SAME AS MAC"
     let demo = "Demo", demoAll = "ALL"
@@ -192,7 +192,7 @@ struct English: Texts {
     let afterAnswer = "Also check after every answer", afterAnswerInfo = "No more than once every 2 minutes"
     let weekPicture = "Picture for the weekly limit"
     let alwaysBig = "Always show the large bar", alwaysBigInfo = "The ✕ to its left makes it small, and a tap makes it large again"
-    let withoutWord = "No word under the small animal, so it can be bigger"
+    let withoutWord = "No word under the small pet, so it can be bigger"
     let flashes = "Briefly show the large bar when an answer starts and ends", flashesInfo = "Applies while the bar is small"
 
     func asked(_ clock: String) -> String { "Last updated at " + clock }
@@ -201,7 +201,7 @@ struct English: Texts {
     func nextTime(_ clock: String) -> String { " · next check around " + clock }
     func currentPace(_ minutes: Int) -> String { " · currently every \(minutes) minutes" }
 
-    let noSession = "No active Claude session", openSettings = "Settings…", showAgain = "Show the animal again"
+    let noSession = "No active Claude session", openSettings = "Settings…", showAgain = "Show the pet again"
     let hide = "Hide until Claude restarts", quit = "Quit"
     let noTouchBar = "This version of macOS doesn’t offer the Touch Bar interface the app needs."
     func noConnection(_ why: String) -> String { "Can’t connect to Claude: " + why }

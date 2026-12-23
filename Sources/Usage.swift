@@ -203,7 +203,7 @@ final class PlanLimit {
         guard let new = seen.last, let old = seen.last(where: { new.at.timeIntervalSince($0.at) >= 90 }), new.percent >= old.percent else { return nil }
         return (new.percent - old.percent) / (new.at.timeIntervalSince(old.at) / 60)
     }
-    private let queue = DispatchQueue(label: "tierchen.limit", qos: .utility)
+    private let queue = DispatchQueue(label: "touchpet.limit", qos: .utility)
     private var trusted: (path: String, changed: Date)?     // nur auf `queue`
 
     /// Nach Fehlern wird seltener gefragt.

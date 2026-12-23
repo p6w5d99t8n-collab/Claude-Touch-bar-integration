@@ -2,7 +2,7 @@ import Cocoa
 
 // Die Welt ohne Ultracode: eine Wiese am unteren Rand, die mit dem Kontext wächst.
 
-/// Was hinter dem Tierchen zu sehen ist, solange Ultracode aus ist.
+/// Was hinter dem Tier zu sehen ist, solange Ultracode aus ist.
 enum World: String, CaseIterable {
     case schwarz, wiese
 }
@@ -31,7 +31,7 @@ struct Lawn {
         part += (goal - part) * CGFloat(1 - exp(-dt / (goal > part ? 1.6 : 0.6)))
         if abs(goal - part) < 0.003 { part = goal }
     }
-    /// Eigene Bilder nur, solange sie wächst oder gemäht wird; sonst weht der Wind im Tempo des Tierchens.
+    /// Eigene Bilder nur, solange sie wächst oder gemäht wird; sonst weht der Wind im Tempo des Tiers.
     func nextFrame(goal: CGFloat) -> Double? { part == goal ? nil : 1 / 15 }
 }
 
@@ -57,7 +57,7 @@ enum Meadow {
         return 1 + (back ? 15 : 12) * pow(part, 0.65) * (0.4 + 0.6 * hash(i, back ? 12 : 2)) * patch * age
     }
 
-    /// `home`: Hier steht das Tierchen, davor flattert nichts. `texts`: Bereiche, in denen etwas zu lesen ist; dort ist das Gras dunkel, und es blüht nichts. `calm`: Hier ist das Gras hell, aber auch hier blüht und flattert nichts. `fade`: So breit laufen die Ränder in Schwarz aus.
+    /// `home`: Hier steht das Tier, davor flattert nichts. `texts`: Bereiche, in denen etwas zu lesen ist; dort ist das Gras dunkel, und es blüht nichts. `calm`: Hier ist das Gras hell, aber auch hier blüht und flattert nichts. `fade`: So breit laufen die Ränder in Schwarz aus.
     static func draw(_ c: CGContext, _ b: CGRect, _ lawn: Lawn, look: Look, home: CGRect = .null, texts: [ClosedRange<CGFloat>] = [], calm: [ClosedRange<CGFloat>] = [], alpha: CGFloat = 1, fade: CGFloat = 0) {
         guard alpha > 0 else { return }
         let u = b.height / 20, w = Int((b.width / u).rounded(.up)), t = lawn.clock, p = lawn.part, snap = look.pixelated
@@ -135,7 +135,7 @@ enum Meadow {
         }
 
         // Schmetterlinge ab der Hälfte, wo zwischen den Texten Platz ist
-        /// Das breiteste freie Stück: kein Text und nicht das Tierchen.
+        /// Das breiteste freie Stück: kein Text und nicht das Tier.
         func empty(_ i: Int) -> Bool { let x = b.minX + (CGFloat(i) + 0.5) * u; return away(x - b.minX, busy) >= 0.9 && (x < home.minX || x > home.maxX) }
         let widest = (0..<w).split { !empty($0) }.max { $0.count < $1.count }
         var room: (CGFloat, CGFloat) = widest.map { (CGFloat($0.first!), CGFloat($0.last!)) } ?? (0, 0)
@@ -158,7 +158,7 @@ enum Meadow {
         }
     }
 
-    /// Ein paar kurze Halme vor den Füßen: So steht das Tierchen in der Wiese statt davor.
+    /// Ein paar kurze Halme vor den Füßen: So steht das Tier in der Wiese statt davor.
     static func front(_ c: CGContext, _ b: CGRect, _ lawn: Lawn, look: Look, alpha: CGFloat = 1) {
         guard lawn.part > 0.12, alpha > 0, look != .retro else { return }
         let u = b.height / 20, w = Int(b.width / u)

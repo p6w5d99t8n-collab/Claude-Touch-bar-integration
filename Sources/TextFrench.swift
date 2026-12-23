@@ -173,7 +173,7 @@ struct French: Texts {
     let sizeBig = "Taille : grande", sizeWord = "Taille : avec mot"
 
     let settingsHead = "OPTIONS", languageHead = "LANGUE", lookHead = "STYLE", worldHead = "MONDE", limitHead = "UTILISATION"
-    let windowTitle = "Touchbar-Tierchen – Options", previewLabel = "Aperçu de la Touch Bar"
+    let appName = "Compagnon", petHead = "COMPAGNON", windowTitle = "Compagnon – Options", previewLabel = "Aperçu de la Touch Bar"
     let previewHint = "Voici ta Touch Bar en ce moment. Survole une vignette pour l’essayer."
     let language = "Langue", likeTheMac = "COMME LE MAC"
     let demo = "Démonstration", demoAll = "TOUT"
@@ -185,8 +185,8 @@ struct French: Texts {
     let howOften = "À quelle fréquence actualiser ?", now = "MAINTENANT", asking = "EN COURS…"
     let afterAnswer = "Aussi après chaque réponse", afterAnswerInfo = "Au plus une fois toutes les 2 minutes"
     let weekPicture = "Image pour la limite hebdomadaire"
-    let alwaysBig = "Toujours afficher la grande barre", alwaysBigInfo = "Le ✕ à sa gauche la réduit ; un appui sur l’animal l’agrandit à nouveau"
-    let withoutWord = "Masquer le mot sous l’animal, pour qu’il soit plus grand"
+    let alwaysBig = "Toujours afficher la grande barre", alwaysBigInfo = "Le ✕ à sa gauche la réduit ; un appui sur le compagnon l’agrandit à nouveau"
+    let withoutWord = "Masquer le mot sous le compagnon, pour qu’il soit plus grand"
     let flashes = "Agrandir la barre un instant au début et à la fin d’une réponse", flashesInfo = "Seulement quand la barre est petite"
 
     func asked(_ clock: String) -> String { "Dernière mise à jour à " + clock }
@@ -195,7 +195,7 @@ struct French: Texts {
     func nextTime(_ clock: String) -> String { " · prochaine vers " + clock }
     func currentPace(_ minutes: Int) -> String { " · en ce moment toutes les \(minutes) minutes" }
 
-    let noSession = "Aucune session Claude active", openSettings = "Options…", showAgain = "Réafficher l’animal"
+    let noSession = "Aucune session Claude active", openSettings = "Options…", showAgain = "Réafficher le compagnon"
     let hide = "Masquer jusqu’au redémarrage de Claude", quit = "Quitter"
     let noTouchBar = "Cette version de macOS ne fournit pas l’interface Touch Bar nécessaire."
     func noConnection(_ why: String) -> String { "Connexion à Claude impossible : " + why }

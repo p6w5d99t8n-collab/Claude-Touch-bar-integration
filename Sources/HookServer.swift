@@ -3,10 +3,10 @@ import Foundation
 enum Paths {
     /// Privater Ordner der App (nur du darfst hinein).
     static var base: String {
-        #if TIERCHEN_TEST
-        if let d = getenv("TIERCHEN_DIR") { return String(cString: d) }
+        #if TOUCHPET_TEST
+        if let d = getenv("TOUCHPET_DIR") { return String(cString: d) }
         #endif
-        return NSHomeDirectory() + "/Library/Application Support/TouchbarTierchen"
+        return NSHomeDirectory() + "/Library/Application Support/TouchPet"
     }
 }
 
@@ -59,7 +59,7 @@ final class HookServer {
     private var lockFD: Int32 = -1
     private var listenFD: Int32 = -1
     private var accepting: DispatchSourceRead?
-    private let queue = DispatchQueue(label: "tierchen.hooks", qos: .userInitiated, attributes: .concurrent)
+    private let queue = DispatchQueue(label: "touchpet.hooks", qos: .userInitiated, attributes: .concurrent)
     private static let maxBytes = 32 << 20
 
     enum Failure: Error { case alreadyRunning, setup(String) }

@@ -173,7 +173,7 @@ struct Spanish: Texts {
     let sizeBig = "Tamaño: grande", sizeWord = "Tamaño: normal"
 
     let settingsHead = "AJUSTES", languageHead = "IDIOMA", lookHead = "ASPECTO", worldHead = "MUNDO", limitHead = "USO"
-    let windowTitle = "Touchbar-Tierchen – Ajustes", previewLabel = "Vista previa de la Touch Bar"
+    let appName = "Mascota", petHead = "MASCOTA", windowTitle = "Mascota – Ajustes", previewLabel = "Vista previa de la Touch Bar"
     let previewHint = "Así se ve tu Touch Bar ahora mismo. Pasa el cursor sobre una imagen para probarla."
     let language = "Idioma", likeTheMac = "COMO EL MAC"
     let demo = "Demostración", demoAgents = "AGENTES", demoAll = "TODAS"
@@ -186,7 +186,7 @@ struct Spanish: Texts {
     let afterAnswer = "También después de cada respuesta", afterAnswerInfo = "Como máximo, una vez cada 2 minutos"
     let weekPicture = "Gráfico del límite semanal"
     let alwaysBig = "Mostrar siempre la barra grande", alwaysBigInfo = "Con la ✕ de la izquierda se hace pequeña y con un toque vuelve a ser grande"
-    let withoutWord = "Sin palabra debajo del animalito, así es más grande"
+    let withoutWord = "Sin palabra debajo de la mascota, así es más grande"
     let flashes = "Agrandar la barra un momento al empezar y terminar una respuesta", flashesInfo = "Solo cuando la barra está pequeña"
 
     func asked(_ clock: String) -> String { "Última actualización: " + clock }
@@ -195,7 +195,7 @@ struct Spanish: Texts {
     func nextTime(_ clock: String) -> String { " · próxima: " + clock }
     func currentPace(_ minutes: Int) -> String { " · ahora cada \(minutes) minutos" }
 
-    let noSession = "Ninguna sesión de Claude activa", openSettings = "Ajustes…", showAgain = "Volver a mostrar el animalito"
+    let noSession = "Ninguna sesión de Claude activa", openSettings = "Ajustes…", showAgain = "Volver a mostrar la mascota"
     let hide = "Ocultar hasta que Claude se reinicie", quit = "Salir"
     let noTouchBar = "Esta versión de macOS no ofrece la interfaz de la Touch Bar que necesita la app."
     func noConnection(_ why: String) -> String { "No se puede conectar con Claude: " + why }

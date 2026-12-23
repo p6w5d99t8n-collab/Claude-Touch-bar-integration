@@ -97,7 +97,7 @@ final class PreviewStrip: NSView {
     }
 }
 
-/// Das große Tierchen oben im Fenster: winkt zur Begrüßung, jongliert kurz und steht dann still, damit es keinen Akku kostet.
+/// Das große Tier oben im Fenster: winkt zur Begrüßung, jongliert kurz und steht dann still, damit es keinen Akku kostet.
 private final class HeroView: AnimatedView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -142,14 +142,14 @@ struct PixelRect: InsettableShape {
         return p
     }
 }
-#if TIERCHEN_TEST
+#if TOUCHPET_TEST
 /// Wo jedes Bedienelement auf der Seite liegt, damit die Tests es treffen.
 enum Spots { static var all: [String: CGRect] = [:] }
 #endif
 private extension View {
     /// Merkt sich in den Tests die Stelle des Bedienelements, in der App ohne Wirkung.
     func spot(_ name: String) -> some View {
-        #if TIERCHEN_TEST
+        #if TOUCHPET_TEST
         return background(GeometryReader { g -> Color in Spots.all[name] = g.frame(in: .global); return Color.clear })
         #else
         return self
@@ -278,7 +278,8 @@ struct SettingsPage: View {
             HStack(spacing: 16) {
                 Hero(outfit: Outfit(look: m.hoverLook ?? m.look, costume: m.costumes ? .forDate(Date()) : .none), ultra: m.ultra, paused: m.paused).frame(width: 150, height: 60).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 9) {
-                    PixelText("TIERCHEN", scale: 4, color: main)
+                    // Ein langer Name bekommt kleinere Buchstaben, sonst schiebt er die Tasten daneben über den Rand.
+                    PixelText(say.petHead, scale: say.petHead.count > 8 ? 3 : 4, color: main)
                     PixelText(say.settingsHead, scale: 2, color: Paint.soft)
                 }
                 Spacer()
@@ -419,7 +420,7 @@ private final class PageWindow: NSWindow {
         if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "w" { performClose(nil); return true }
         return super.performKeyEquivalent(with: e)
     }
-    #if TIERCHEN_TEST
+    #if TOUCHPET_TEST
     /// macOS kürzt Fenster auf die Höhe des Bildschirms. Die Tests brauchen überall dieselbe Größe.
     override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
     #endif

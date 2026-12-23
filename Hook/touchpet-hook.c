@@ -2,8 +2,8 @@
 //
 // Claude Code starts this program for every hook and hands it JSON on stdin. It passes the JSON to the app over a
 // private socket and prints the reply. There is deliberately no other logic in here.
-//   tierchen-hook          status message: gives up after 2 s and lets Claude Code carry on
-//   tierchen-hook --wait   permission or question: waits for your answer (the dialog in Claude keeps working)
+//   touchpet-hook          status message: gives up after 2 s and lets Claude Code carry on
+//   touchpet-hook --wait   permission or question: waits for your answer (the dialog in Claude keeps working)
 // If the app isn't running it prints nothing, and Claude Code behaves as if there were no hook.
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,7 +47,7 @@ static int write_all(int fd, const char *p, size_t n) {
 }
 
 #ifndef PEER
-#define PEER "Touchbar-Tierchen"
+#define PEER "TouchPet"
 #endif
 
 // Is the other end really the app that sits right next to this program? Otherwise something else could take its place
@@ -75,9 +75,9 @@ int main(int argc, char **argv) {
 
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     const char *home = getenv("HOME");
-    int n = home ? snprintf(a.sun_path, sizeof a.sun_path, "%s/Library/Application Support/TouchbarTierchen/hook.sock", home) : -1;
-#ifdef TIERCHEN_TEST   // test build only: separate folder
-    if (getenv("TIERCHEN_DIR")) n = snprintf(a.sun_path, sizeof a.sun_path, "%s/hook.sock", getenv("TIERCHEN_DIR"));
+    int n = home ? snprintf(a.sun_path, sizeof a.sun_path, "%s/Library/Application Support/TouchPet/hook.sock", home) : -1;
+#ifdef TOUCHPET_TEST   // test build only: separate folder
+    if (getenv("TOUCHPET_DIR")) n = snprintf(a.sun_path, sizeof a.sun_path, "%s/hook.sock", getenv("TOUCHPET_DIR"));
 #endif
     if (n < 0 || n >= (int)sizeof a.sun_path) return 0;
 

@@ -109,15 +109,15 @@ struct Weather {
         clock += dt * Self.speed(power)
     }
 
-    /// Sekunden bis zum nächsten nötigen Bild; nil = bei Ruhe reicht das Tempo des Tierchens.
+    /// Sekunden bis zum nächsten nötigen Bild; nil = bei Ruhe reicht das Tempo des Tiers.
     func nextFrame(agents: Int) -> Double? { power > 0 || agents > 0 ? 1 / Double(12 + 12 * power) : nil }
 }
 
-/// Die Welt hinter dem Tierchen, solange Ultracode an ist: lila Wellen mit leuchtendem Kamm, Funken und Blitze.
+/// Die Welt hinter dem Tier, solange Ultracode an ist: lila Wellen mit leuchtendem Kamm, Funken und Blitze.
 /// Ohne Agents dunkel und ruhig; je mehr gerade arbeiten, desto heller, schneller und unruhiger.
 /// Hinter Text bleibt sie immer dunkel genug, dass er gut lesbar ist.
 enum UltraWorld {
-    /// Ein Kästchen ist so groß wie ein Pixel des Tierchens in der großen Leiste.
+    /// Ein Kästchen ist so groß wie ein Pixel des Tiers in der großen Leiste.
     private static let u: CGFloat = 1.5
 
     /// Fester "Zufall" zwischen 0 und 1.
@@ -133,7 +133,7 @@ enum UltraWorld {
     private static let far = [Wave(length: 46, height: 7, shift: 9, drift: 0.8), Wave(length: 19, height: 3.5, shift: 4, drift: -0.5)]
     private static let near = [Wave(length: 31, height: 3.2, shift: 20, drift: -1.4), Wave(length: 13, height: 1.8, shift: 3, drift: 1)]
 
-    /// Der weiche Schein um das Tierchen ändert sich nie: einmal malen und als Bild behalten.
+    /// Der weiche Schein um das Tier ändert sich nie: einmal malen und als Bild behalten.
     private struct Key: Hashable { var w, h, home: CGFloat; var hot: Bool }
     private static var glows: [Key: CGImage] = [:]
     private static func glow(_ k: Key) -> CGImage? {
@@ -151,7 +151,7 @@ enum UltraWorld {
         return glows[k]
     }
 
-    /// `home`: Mitte des Tierchens; von dort geht das Leuchten aus. `texts`: Bereiche (von x bis x), in denen etwas zu lesen ist;
+    /// `home`: Mitte des Tiers; von dort geht das Leuchten aus. `texts`: Bereiche (von x bis x), in denen etwas zu lesen ist;
     /// dort bleibt alles Helle gedämpft und kein Blitz schlägt ein. `fade`: so breit laufen der linke und der rechte Rand in Schwarz aus.
     static func draw(_ c: CGContext, _ b: CGRect, _ sky: Weather, look: Look, home: CGFloat, texts: [ClosedRange<CGFloat>] = [], alpha: CGFloat = 1, fade: CGFloat = 0) {
         guard alpha > 0 else { return }
@@ -223,7 +223,7 @@ enum UltraWorld {
             }
         }
 
-        // Leuchtender Kamm; Lichtpulse laufen vom Tierchen aus darüber, im Sturm mehrere hintereinander.
+        // Leuchtender Kamm; Lichtpulse laufen vom Tier aus darüber, im Sturm mehrere hintereinander.
         let tail: CGFloat = 51, way = max(from, b.width - from) + 60
         let pulses = (0..<3).compactMap { i -> (CGFloat, CGFloat)? in
             let strong = i == 0 ? 1 : max(0, min(1, p * 4 - CGFloat(i)))
@@ -261,7 +261,7 @@ enum UltraWorld {
             for (j, row) in Stage.boltRows.enumerated() { for (i, ch) in row.enumerated() where ch == "X" { c.fill(CGRect(x: s.x + CGFloat(i) * q, y: s.y + CGFloat(j) * q, width: q, height: q)) } }
         }
 
-        // An beiden Rändern läuft alles kurz in Schwarz aus. Das Tierchen kommt erst danach darüber und bleibt ganz.
+        // An beiden Rändern läuft alles kurz in Schwarz aus. Das Tier kommt erst danach darüber und bleibt ganz.
         if fade > 0 {
             let dark = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [RGB(0).cg(), RGB(0).cg(0.62), RGB(0).cg(0.2), RGB(0).cg(0)] as CFArray, locations: [0, 0.35, 0.7, 1])!
             c.drawLinearGradient(dark, start: .zero, end: CGPoint(x: fade, y: 0), options: [])

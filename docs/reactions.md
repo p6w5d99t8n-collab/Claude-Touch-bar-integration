@@ -78,4 +78,4 @@ What counts is what Claude is doing from your point of view, no matter which too
 | `hallo`, `tschuess` (hello, bye) | a chat starts, a chat ends | |
 | `bereit`, `spaziert`, `kaffee`, `jongliert`, `angelt`, `tanzt` (ready, walking, coffee, juggling, fishing, dancing) | nothing to do | anything is running |
 | `gaehnt`, `schlaeft` (yawning, sleeping) | nothing to do for 5 minutes, at night after 1 | anything is running |
-| `gekitzelt` (tickled) | you tap the animal | |
+| `gekitzelt` (tickled) | you tap the pet | |

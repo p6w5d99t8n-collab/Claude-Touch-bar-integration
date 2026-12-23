@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2 (23 December 2026)
+
+- The app has a new name, Touch Pet. Before that it was called Touchbar-Tierchen. In the other languages it is called Helfer, Mascota and Compagnon.
+- `scripts/install.sh` takes over the settings of the old version and then removes it.
+- In German, running agents are now called "Agents", because "Helfer" is the pet.
+
 ## 1.1 (23 December 2026)
 
 - The app now speaks English, Spanish and French as well as German. It starts in the language of your Mac, and you can change it in the settings.

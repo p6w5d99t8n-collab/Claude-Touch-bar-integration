@@ -1,36 +1,36 @@
-# Touchbar-Tierchen
+# Touch Pet
 
 [![Build](https://github.com/p6w5d99t8n-collab/Claude-Touch-bar-integration/actions/workflows/build.yml/badge.svg)](https://github.com/p6w5d99t8n-collab/Claude-Touch-bar-integration/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-lightgrey.svg)
 
-A small pixel animal for the MacBook Touch Bar that acts out what Claude is doing.
+A small pixel pet for the MacBook Touch Bar that acts out what Claude is doing.
 
 ![The Touch Bar while Claude works on a project](docs/images/touch-bar.gif)
 
-My MacBook Pro still has a Touch Bar, and the Claude desktop app leaves it empty. I wanted to see out of the corner of my eye whether Claude was still working or waiting for an answer, so now an animal lives there. "Tierchen" is German for "little animal". The app itself speaks English, German, Spanish and French.
+My MacBook Pro still has a Touch Bar, and the Claude desktop app leaves it empty. I wanted to see out of the corner of my eye whether Claude was still working or waiting for an answer, so now a pet lives there. The app speaks English, German, Spanish and French, and the name changes with the language: Touch Pet, Helfer, Mascota or Compagnon.
 
 ## What it shows
 
-The animal changes with whatever Claude is doing. It hides behind a newspaper while Claude reads a file, puts on glasses and shakes a flask while tests run, and sees stars when a command fails. If there is nothing to do for a while it goes fishing or falls asleep. There are 74 of these:
+The pet changes with whatever Claude is doing. It hides behind a newspaper while Claude reads a file, puts on glasses and shakes a flask while tests run, and sees stars when a command fails. If there is nothing to do for a while it goes fishing or falls asleep. There are 74 of these:
 
 ![All 74 reactions](docs/images/reactions.png)
 
-Next to the animal is the name of the project or chat, then the current step and how long Claude has been at it. On the right are two gauges. The first one shows how full the context is, with a white mark at the point where Claude Code compacts the chat automatically. The second is your 5-hour limit and the time it resets.
+Next to the pet is the name of the project or chat, then the current step and how long Claude has been at it. On the right are two gauges. The first one shows how full the context is, with a white mark at the point where Claude Code compacts the chat automatically. The second is your 5-hour limit and the time it resets.
 
-The animal stands in a meadow, and the grass grows with the context. A new chat is bare ground. Flowers and butterflies turn up along the way, and by the time the chat gets compacted the meadow is in full bloom. Then it starts again from nothing. If that's too much for you, the background can also be plain black.
+The pet stands in a meadow, and the grass grows with the context. A new chat is bare ground. Flowers and butterflies turn up along the way, and by the time the chat gets compacted the meadow is in full bloom. Then it starts again from nothing. If that's too much for you, the background can also be plain black.
 
 ![The meadow at four different context sizes](docs/images/meadow.png)
 
-Turn on Ultracode and the animal grabs a guitar. While it's on, the background is purple, and it gets wilder the more agents are running.
+Turn on Ultracode and the pet grabs a guitar. While it's on, the background is purple, and it gets wilder the more agents are running.
 
 ![Ultracode being switched on](docs/images/ultracode.gif)
 
-The little window beside the brightness and volume buttons shows them running. A few agents are one animal, and from ten on there are three racing each other. The rest of the time it shows your weekly limit as a cup of coffee that slowly empties, or an energy drink with Ultracode. You can pick a different picture:
+The little window beside the brightness and volume buttons shows them running. A few agents are one pet, and from ten on there are three racing each other. The rest of the time it shows your weekly limit as a cup of coffee that slowly empties, or an energy drink with Ultracode. You can pick a different picture:
 
 ![Seven ways to draw the weekly limit](docs/images/weekly-limit.png)
 
-The ✕ closes the wide bar. The animal then moves into the little window until you tap it.
+The ✕ closes the wide bar. The pet then moves into the little window until you tap it.
 
 ## Answering from the Touch Bar
 
@@ -42,7 +42,7 @@ If it needs permission to run a command, open a web page, search the web or read
 
 The dialog in Claude still works as usual, so you can answer there instead.
 
-Tapping the animal tickles it. Tapping the text or the gauges opens the chat.
+Tapping the pet tickles it. Tapping the text or the gauges opens the chat.
 
 ## Install
 
@@ -57,11 +57,13 @@ scripts/install.sh
 
 The install script copies the app to `~/Applications`, makes it start at login and adds its hooks to `~/.claude/settings.json`. It backs that file up first and leaves your own hooks alone.
 
-`scripts/uninstall.sh` removes all of it. Only the backups of your settings stay, as `~/.claude/settings.json.before-tierchen-…`.
+`scripts/uninstall.sh` removes all of it. Only the backups of your settings stay, as `~/.claude/settings.json.before-touch-pet-…`.
+
+Up to version 1.1 the app was called Touchbar-Tierchen. If you have that one, pull the new version and run both scripts again. Your settings are kept and the old app is removed.
 
 ## Settings
 
-Click the animal in the menu bar and choose "Settings…". The strip at the top is a live copy of your Touch Bar, and hovering over a tile tries it out before you pick it. There are six styles. A new install starts with Pixel, while the pictures here show Classic.
+Click the pet in the menu bar and choose "Settings…". The strip at the top is a live copy of your Touch Bar, and hovering over a tile tries it out before you pick it. There are six styles. A new install starts with Pixel, while the pictures here show Classic.
 
 ![The settings window](docs/images/settings.png)
 
@@ -71,7 +73,7 @@ The app starts in the language of your Mac, or in English if it doesn't speak th
 
 ## How it works
 
-Claude Code has hooks, which means it can run a program whenever something happens. Mine is a [small C program](Hook/tierchen-hook.c) that passes the event to the app through a Unix socket. The app then looks at the tool and the command and decides which reaction fits.
+Claude Code has hooks, which means it can run a program whenever something happens. Mine is a [small C program](Hook/touchpet-hook.c) that passes the event to the app through a Unix socket. The app then looks at the tool and the command and decides which reaction fits.
 
 That part is guesswork. I had 300 real steps rated automatically and compared the ratings with what the app picked. 282 were right, but I had used half of those steps to fix mistakes. On the other half it was 134 out of 150. One thing it still gets wrong is ffmpeg, which often shows up as painting. The details are in [docs/accuracy.md](docs/accuracy.md).
 

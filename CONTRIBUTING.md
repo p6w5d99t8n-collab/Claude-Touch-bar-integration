@@ -8,7 +8,7 @@ If you want to change something bigger, open an issue first so we can talk about
 
 | | |
 |---|---|
-| `Hook/tierchen-hook.c` | the program Claude Code starts for every hook |
+| `Hook/touchpet-hook.c` | the program Claude Code starts for every hook |
 | `Sources/HookServer.swift` | receives the events |
 | `Sources/Classify.swift` | turns a tool or command into a reaction |
 | `Sources/Store.swift` | keeps track of every chat and decides which one is shown |

@@ -33,7 +33,7 @@ enum Language: String, CaseIterable {
 /// Auf der Touch Bar ist wenig Platz: Ob alles passt, prüft `languages()` in den Tests.
 protocol Texts {
     // MARK: Reaktionen
-    /// Kurzes Wort unter dem Tierchen (höchstens 54 Punkte breit) und der längere Text für die große Leiste.
+    /// Kurzes Wort unter dem Tier (höchstens 54 Punkte breit) und der längere Text für die große Leiste.
     func words(_ r: Reaction) -> (short: String, long: String)
     /// Wenn der Name der Datei bekannt ist; nil = der Text aus `words` passt.
     func working(_ r: Reaction, on file: String) -> String?
@@ -88,11 +88,14 @@ protocol Texts {
     var sizeWord: String { get }
 
     // MARK: Einstellungen. Überschriften in Großbuchstaben, die es in `PixelText` gibt.
+    var petHead: String { get }
     var settingsHead: String { get }
     var languageHead: String { get }
     var lookHead: String { get }
     var worldHead: String { get }
     var limitHead: String { get }
+    /// So heißt die App in dieser Sprache.
+    var appName: String { get }
     var windowTitle: String { get }
     var previewLabel: String { get }
     var previewHint: String { get }

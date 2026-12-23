@@ -26,7 +26,7 @@ final class DeskStore {
     /// Nach Claude-Code-Sitzungs-ID. Nur auf dem Hauptthread benutzen.
     private(set) var sessions: [String: DeskSession] = [:]
 
-    private let queue = DispatchQueue(label: "tierchen.desk", qos: .utility)
+    private let queue = DispatchQueue(label: "touchpet.desk", qos: .utility)
     private var cache: [String: (mtime: Date, ids: [String], session: DeskSession)] = [:]   // nur auf `queue`
     private var lastRefresh = Date.distantPast
     private let root: String

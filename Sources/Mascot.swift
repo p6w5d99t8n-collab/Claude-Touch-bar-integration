@@ -1,6 +1,6 @@
 import Cocoa
 
-// Das Tierchen und alle seine Szenen. Jede Szene ist nur einmal beschrieben und funktioniert in jedem Stil.
+// Das Tier und alle seine Szenen. Jede Szene ist nur einmal beschrieben und funktioniert in jedem Stil.
 
 /// Verkleidung je nach Jahreszeit; Arbeitshüte haben Vorrang.
 enum Costume: String { case none, santa, sunglasses, pumpkin, party
@@ -48,10 +48,10 @@ struct Stage {
     func step(_ period: Double, _ n: Int, _ phase: Double = 0) -> Int { min(n - 1, Int(ph(period, phase) * CGFloat(n))) }
     func ease(_ x: CGFloat) -> CGFloat { let v = min(1, max(0, x)); return v * v * (3 - 2 * v) }
 
-    // MARK: Das Tierchen
+    // MARK: Das Tier
 
     func clawd(_ h: Pose) {
-        // Das Tierchen selbst behält seine Farbe, nur was es trägt wird bei Ultracode lila.
+        // Das Tier selbst behält seine Farbe, nur was es trägt wird bei Ultracode lila.
         let props = p.swap
         p.swap = ultra ? Self.wear : [:]
         defer { p.swap = props }
@@ -617,7 +617,7 @@ struct Stage {
             }
             h.y = -hit * 1.6; h.eyes = .happy; h.mouth = hit > 0.5 ? .open : .smile
             if flat {
-                // Tierchen in der Mitte, die gezackte Gitarre quer davor.
+                // Tier in der Mitte, die gezackte Gitarre quer davor.
                 if ph(0.5) < 0.55 { bolt(13, 11, .ultra); star(step(1, 2) == 0 ? 11 : 15, 2, .white) }
                 p.sign(step(3, 2) == 0 ? "♪" : "♫", -17 + osc(1), 7 - ph(1.5) * 9, 5, .pink)
                 let y = h.y.rounded()

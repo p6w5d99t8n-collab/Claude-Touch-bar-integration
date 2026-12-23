@@ -1,6 +1,6 @@
 import Foundation
 
-// Alles, was das Tierchen zeigen kann, und woran es das erkennt.
+// Alles, was das Tier zeigen kann, und woran es das erkennt.
 
 enum Reaction: String, CaseIterable {
     // Claude arbeitet
@@ -37,7 +37,7 @@ enum Reaction: String, CaseIterable {
         }
     }
 
-    /// Kurzes Wort unter dem Tierchen und der längere Text für die aufgeklappte Leiste.
+    /// Kurzes Wort unter dem Tier und der längere Text für die aufgeklappte Leiste.
     var words: (short: String, long: String) { Language.text.words(self) }
 
     /// Bilder pro Sekunde und ab wann (in Sekunden) das Bild stehen bleibt.

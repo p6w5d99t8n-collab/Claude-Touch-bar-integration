@@ -1,14 +1,14 @@
 import Cocoa
 
-// Touchbar-Tierchen: zeigt auf der Touch Bar, was Claude gerade tut.
+// Touch Pet: zeigt auf der Touch Bar, was Claude gerade tut.
 // Diese App geht nicht ins Internet, liest keine Tastatureingaben und keine Zugangsdaten und braucht keine Sonderrechte.
 // Nur für das 5-Stunden-Limit und das Wochenlimit startet sie kurz Claude Codes eigenen Befehl /usage (abschaltbar in den Einstellungen).
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate {
-    private let trayID = NSTouchBarItem.Identifier("local.touchbar-tierchen.tray")
-    private let statusID = NSTouchBarItem.Identifier("local.touchbar-tierchen.status")
-    private let askID = NSTouchBarItem.Identifier("local.touchbar-tierchen.ask")
-    private let chooserID = NSTouchBarItem.Identifier("local.touchbar-tierchen.chooser")
+    private let trayID = NSTouchBarItem.Identifier("local.touch-pet.tray")
+    private let statusID = NSTouchBarItem.Identifier("local.touch-pet.status")
+    private let askID = NSTouchBarItem.Identifier("local.touch-pet.ask")
+    private let chooserID = NSTouchBarItem.Identifier("local.touch-pet.chooser")
 
     private let store = Store()
     private let desk = DeskStore()
@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private var shownWatch: NSKeyValueObservation?
     private var misses = 0
     private var hidden: Set<UUID> = []  // mit ✕ weggeklappte Anfragen
-    private var shown: Session?         // die Sitzung, die das Tierchen gerade zeigt
+    private var shown: Session?         // die Sitzung, die das Tier gerade zeigt
     private var shownKind = Reaction.hallo
     private var shownAt = Date()
     private var shownFromTool = false
@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private var rockUntil = Date.distantPast     // Ultracode wurde gerade eingeschaltet
     private var ultra: [String: Bool]?           // letzter bekannter Stand je Chat
     private var lastEvent = Date()
-    private let reading = DispatchQueue(label: "tierchen.kontext", qos: .utility)
+    private let reading = DispatchQueue(label: "touchpet.kontext", qos: .utility)
     private var readAt: [String: Date] = [:], countedAt: [String: Date] = [:], compactAt: [String: Date] = [:]
     private let flows = WorkflowLog()            // nur auf `reading`
     private var growth: Date?                    // Vorführung: Die Wiese wächst von kahl bis voll
@@ -115,11 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     private func fail(_ why: String) -> Never {
-        FileHandle.standardError.write(Data(("Touchbar-Tierchen: " + why + "\n").utf8))
+        FileHandle.standardError.write(Data(("Touch Pet: " + why + "\n").utf8))
         exit(1)
     }
 
-    #if TIERCHEN_LOG
+    #if TOUCHPET_LOG
     /// Nur in der Testversion: schreibt mit, was gemeldet und was gezeigt wird.
     static var crowd = ""
     static func log(_ kind: String, _ what: String, _ more: String) {
@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             line.watch()
         }
         let sid = event["session_id"] as? String ?? ""
-        #if TIERCHEN_LOG
+        #if TOUCHPET_LOG
         Self.log("MELDUNG", event["hook_event_name"] as? String ?? "?", [event["tool_name"], sid.prefix(8), event["tool_use_id"], (event["agent_id"] as? String)?.prefix(8), event["notification_type"], (event["prompt"] as? String).map { Classify.isNews($0) ? "neuigkeit" : "von dir" }, (event["background_tasks"] as? [[String: Any]]).map { $0.map { ($0["type"] as? String ?? "?") + ":" + (Classify.behind($0)?.rawValue ?? "-") }.joined(separator: ",") }].map { $0.map { "\($0)" } ?? "" }.joined(separator: "|"))
         #endif
         lastEvent = Date()
@@ -288,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
 
         if kind != shownKind || next?.id != shown?.id { shownAt = now }
-        #if TIERCHEN_LOG
+        #if TOUCHPET_LOG
         if kind != shownKind || next?.id != shown?.id { Self.log("ZEIGT", kind.rawValue, [next.map { String($0.id.prefix(8)) } ?? "-", next.map { Words.long($0, kind, now: now) } ?? kind.words.long, front == nil ? "Claude nicht vorn" : "vorn"].joined(separator: "|")) }
         #endif
         shown = next
@@ -297,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         settle()
         guard demo == nil else { return }
         let active = next.map { [.thinking, .tool, .waiting].contains($0.activity) } ?? false
-        #if TIERCHEN_LOG
+        #if TOUCHPET_LOG
         let crowd = "\(next?.agentsRunning ?? 0)|\(next?.delegating ?? false)|\(next?.id.prefix(8) ?? "-")"
         if crowd != Self.crowd { Self.crowd = crowd; Self.log("AGENTS", crowd, "") }
         #endif
@@ -327,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusView.agents = shown ?? s?.agentsRunning ?? 0
         tray.ultracode = statusView.ultracode
         tray.agents = statusView.agents
-        // Bei offener Leiste steht das Tierchen dort schon groß; das kleine Fenster zeigt dann etwas anderes.
+        // Bei offener Leiste steht das Tier dort schon groß; das kleine Fenster zeigt dann etwas anderes.
         let team = statusView.ultracode && (shown.map { $0 > 0 } ?? (s?.delegating ?? false))
         tray.inside = open == .none || kind == .rockt ? .animal : team ? .race : .week
         tray.week = Week(limit.value, now: Date())
@@ -347,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         return t < 4 ? 0 : t < 18 ? Int(t - 3) : t < 24 ? 14 : 0
     }
 
-    /// Was ohne Ultracode hinter dem Tierchen zu sehen ist.
+    /// Was ohne Ultracode hinter dem Tier zu sehen ist.
     private func meadow(_ s: Session?) -> CGFloat? {
         (page.model.hoverWorld ?? Settings.world) == .wiese ? Lawn.part(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt) : nil
     }
@@ -446,12 +446,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         misses = 0
         askView.opened()
         statusView.opened()
-        // Das kleine Tierchen bleibt immer angemeldet: macOS hängt die große Leiste daran auf und zeigt sie sonst nicht.
+        // Das kleine Tier bleibt immer angemeldet: macOS hängt die große Leiste daran auf und zeigt sie sonst nicht.
         if which != .none {
             PrivateTouchBar.setPresence(trayID, true)
             PrivateTouchBar.present(bar(which), wide: which != .status, tray: trayID)
         } else {
-            // Nach dem Zuklappen kann das Tierchen aus der Leiste verschwinden: neu anmelden.
+            // Nach dem Zuklappen kann das Tier aus der Leiste verschwinden: neu anmelden.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                 guard let self, self.awake, self.open == .none else { return }
                 PrivateTouchBar.setPresence(self.trayID, true)
@@ -478,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         b.action = #selector(makeSmall)
     }
 
-    /// ✕ neben der großen Leiste: klein, bis du das Tierchen wieder antippst.
+    /// ✕ neben der großen Leiste: klein, bis du das Tier wieder antippst.
     @objc private func makeSmall() {
         if demo != nil { stopDemo(); return }
         Settings.expanded = false
@@ -588,7 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func setUpMenu() {
         menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        menuItem.button?.toolTip = "Touchbar-Tierchen"
         let menu = NSMenu()
         menu.delegate = self
         menuItem.menu = menu
@@ -597,6 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func setIcon() {
         let look = Settings.look
+        menuItem?.button?.toolTip = Language.text.appName
         menuItem?.button?.image = NSImage(size: NSSize(width: 22, height: 18), flipped: true) { r in
             guard let c = NSGraphicsContext.current?.cgContext else { return false }
             Mascot.draw(c, bounds: r, .bereit, t: 0, outfit: Outfit(look: look))
