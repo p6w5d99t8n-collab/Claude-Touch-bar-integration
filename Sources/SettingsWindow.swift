@@ -400,6 +400,10 @@ private final class PageWindow: NSWindow {
         if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "w" { performClose(nil); return true }
         return super.performKeyEquivalent(with: e)
     }
+    #if TIERCHEN_TEST
+    /// macOS kürzt Fenster auf die Höhe des Bildschirms. Die Tests brauchen überall dieselbe Größe.
+    override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+    #endif
 }
 
 final class SettingsWindow: NSObject, NSWindowDelegate {

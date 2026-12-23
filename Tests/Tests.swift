@@ -1019,7 +1019,6 @@ func images(to dir: String) {
         let w = SettingsWindow.make(m, height: 1118)
         w.setFrameOrigin(NSPoint(x: -5000, y: -5000))
         w.orderBack(nil)
-        w.setContentSize(NSSize(width: SettingsPage.width, height: 1118))      // auf kleinen Bildschirmen kürzt macOS das Fenster beim Anzeigen
         RunLoop.main.run(until: Date() + 1)
         check(w.contentView!.bounds.height == 1118, "Fenster in voller Höhe")
         let v = w.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
