@@ -1,0 +1,1073 @@
+import Cocoa
+
+// Prüft Logik, Verbindung und Aussehen ohne echte Touch Bar.   Aufruf: scripts/test.sh
+
+var failures = 0, count = 0
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    count += 1
+    if !ok { failures += 1; print("FEHLER Zeile \(line): \(what)") }
+}
+func json(_ d: Data?) -> NSDictionary? { d.flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary } }
+
+final class Reply { var called = 0; var data: Data?; lazy var f: (Data?) -> Void = { self.called += 1; self.data = $0 } }
+
+func event(_ name: String, _ sid: String = "s1", tool: String? = nil, input: [String: Any]? = nil, agent: String? = nil, extra: [String: Any] = [:]) -> [String: Any] {
+    var e: [String: Any] = ["hook_event_name": name, "session_id": sid, "cwd": "/Users/x/Projekte/Wetterstation"]
+    if let tool { e["tool_name"] = tool }
+    if let input { e["tool_input"] = input }
+    if let agent { e["agent_id"] = agent }
+    return e.merging(extra) { $1 }
+}
+
+func q(_ text: String, _ options: [String], multi: Bool = false) -> [String: Any] {
+    ["question": text, "header": "H", "multiSelect": multi, "options": options.map { ["label": $0, "description": "d"] }]
+}
+
+func logic() {
+    var t = Date(timeIntervalSince1970: 1_000_000)
+    let s = Store()
+    s.now = { t }
+    func send(_ e: [String: Any]) -> (Ask?, Reply) { let r = Reply(); return (s.handle(e, app: "com.x", reply: r.f), r) }
+
+    // Ablauf einer Antwort
+    let r = send(event("UserPromptSubmit")).1
+    check(r.called == 1 && r.data == nil, "Statusmeldungen bekommen sofort eine leere Antwort")
+    check(s.sessions["s1"]?.activity == .thinking, "denkt nach dem Absenden")
+    _ = send(event("PreToolUse", tool: "Read", input: ["file_path": "/a/b/Liste.swift"]))
+    check(s.sessions["s1"]!.reaction(t) == .losGehts, "legt erst los")
+    t += 2
+    check(s.sessions["s1"]!.reaction(t) == .liest, "liest")
+    t += 90
+    let long = Words.long(s.sessions["s1"]!, .liest, now: t)
+    check(long == "liest Liste.swift · 1 min", "Langtext: " + long)
+    _ = send(event("PostToolUse", tool: "Read", input: ["file_path": "/a/b/Liste.swift"]))
+    check(s.sessions["s1"]?.activity == .thinking, "nach dem Werkzeug wieder denken")
+    _ = send(event("Stop"))
+    check(s.sessions["s1"]?.activity == .done, "fertig")
+    _ = send(event("PreToolUse", tool: "Bash", input: ["command": "ls"], agent: "a1"))
+    check(s.sessions["s1"]?.activity == .done, "Helfer im Hintergrund ändern 'fertig' nicht")
+    s.markSeen("s1")
+    check(s.sessions["s1"]?.activity == .idle, "gesehen")
+
+    // Abbruch: sofort bereit, offene Anfragen weg
+    _ = send(event("UserPromptSubmit"))
+    let (a1, r1) = send(event("PermissionRequest", tool: "Bash", input: ["command": "npm test"]))
+    check(a1 != nil && r1.called == 0 && s.sessions["s1"]?.activity == .waiting, "Anfrage bleibt offen")
+    _ = send(event("Interrupt"))
+    check(r1.called == 1 && r1.data == nil && s.asks.isEmpty && s.sessions["s1"]?.activity == .idle, "Abbruch räumt auf")
+
+    // Erlauben, und zwar genau einmal
+    let (a2, r2) = send(event("PermissionRequest", tool: "Bash", input: ["command": "npm test", "description": "Tests"]))
+    s.allow(a2!); s.allow(a2!); s.deny(a2!)
+    let want: NSDictionary = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": ["behavior": "allow"]]]
+    check(r2.called == 1 && json(r2.data) == want, "Erlauben")
+
+    // Kein Erlauben ohne vollständige Angaben
+    for (tool, input) in [("Edit", ["file_path": "/a", "old_string": "x", "new_string": "y"]),
+                          ("Bash", ["command": "ls", "dangerouslyDisableSandbox": true]),
+                          ("mcp__x__y", ["a": 1])] as [(String, [String: Any])] {
+        let (a, r) = send(event("PermissionRequest", tool: tool, input: input))
+        s.allow(a!)
+        check(r.called == 0, "\(tool) darf nicht per Taste erlaubt werden")
+        s.deny(a!)
+        check(((json(r.data)?["hookSpecificOutput"] as? NSDictionary)?["decision"] as? NSDictionary)?["behavior"] as? String == "deny", "Ablehnen")
+    }
+
+    // Fragen
+    let questions = [q("Welche Farbe?", ["Rot (Recommended)", "Blau"]), q("Was noch?", ["A", "B", "C"], multi: true)]
+    let (a3, r3) = send(event("PermissionRequest", tool: "AskUserQuestion", input: ["questions": questions, "metadata": ["k": "v"]]))
+    s.answer(a3!, choices: [[0]]); s.answer(a3!, choices: [[0, 1], [0]]); s.answer(a3!, choices: [[5], [0]]); s.answer(a3!, choices: [[], [0]])
+    check(r3.called == 0, "ungültige Antworten werden nicht gesendet")
+    s.answer(a3!, choices: [[0], [2, 0]])
+    let dec = (json(r3.data)?["hookSpecificOutput"] as? NSDictionary)?["decision"] as? NSDictionary
+    let upd = dec?["updatedInput"] as? NSDictionary
+    check(dec?["behavior"] as? String == "allow" && upd?["answers"] as? NSDictionary == ["Welche Farbe?": "Rot (Recommended)", "Was noch?": "A, C"], "Antworten im Original")
+    check(upd?["questions"] as? NSArray == questions as NSArray && upd?["metadata"] != nil, "ursprüngliche Eingabe bleibt erhalten")
+
+    // In Claude beantwortet: die Anfrage verschwindet
+    let (_, r4) = send(event("PermissionRequest", tool: "AskUserQuestion", input: ["questions": questions]))
+    _ = send(event("PostToolUse", tool: "AskUserQuestion", input: ["questions": questions, "answers": ["Welche Farbe?": "Blau"]]))
+    check(r4.called == 1 && r4.data == nil && s.asks.isEmpty, "in Claude beantwortet")
+    // Gleichzeitige Werkzeuge: Es zeigt, was noch läuft
+    let p = Store(); p.now = { t }
+    func pre(_ id: String, _ tool: String, _ input: [String: Any], _ name: String = "PreToolUse", agent: String? = nil) { t += 0.1; p.handle(event(name, tool: tool, input: input, agent: agent, extra: ["tool_use_id": id]), app: "-") { _ in } }
+    p.handle(event("UserPromptSubmit"), app: "-") { _ in }; t += 2
+    pre("1", "Bash", ["command": "npm test"]); pre("2", "Read", ["file_path": "/a.png"])
+    check(p.sessions["s1"]!.reaction(t) == .betrachtet, "neuestes Werkzeug")
+    pre("2", "Read", ["file_path": "/a.png"], "PostToolUse")
+    check(p.sessions["s1"]!.reaction(t) == .testet, "das andere läuft noch")
+    t += 150; check(p.sessions["s1"]!.reaction(t) == .testet && Words.long(p.sessions["s1"]!, .testet, now: t).hasPrefix("führt Tests aus, dauert etwas"), "lange Tests bleiben Tests"); t += 600; check(p.sessions["s1"]!.reaction(t) == .testet, "auch nach 12 Minuten")
+    pre("1", "Bash", ["command": "npm test"], "PostToolUseFailure")
+    check(p.sessions["s1"]!.reaction(t) == .hoppla, "hoppla"); t += 3; check(p.sessions["s1"]!.reaction(t) == .denkt, "danach denken")
+    t += 15; check(p.sessions["s1"]!.reaction(t) == .denkt, "ohne hohe Denkstufe noch nicht grübeln"); t += 20; check(p.sessions["s1"]!.reaction(t) == .tueftelt, "tüftelt")
+    p.handle(event("UserPromptSubmit", extra: ["effort": ["level": "xhigh"]]), app: "-") { _ in }
+    t += 15; check(p.sessions["s1"]!.reaction(t) == .gruebelt, "grübelt"); t += 300; check(p.sessions["s1"]!.reaction(t) == .tueftelt, "tüftelt nach langem Grübeln")
+    pre("h1", "Bash", ["command": "ls"], "PostToolUseFailure"); t += 0.1; pre("h2", "Bash", ["command": "npm test"])
+    check(p.sessions["s1"]!.reaction(t) == .hoppla, "Stolperer bleibt kurz sichtbar"); t += 1.3
+    check(p.sessions["s1"]!.reaction(t) == .testet, "dann zählt die neue Arbeit"); pre("h2", "Bash", ["command": "npm test"], "PostToolUse")
+    // Denken und Schreiben unterscheiden: erst wenn die Sitzung ganze Antworten meldet
+    p.handle(event("MessageDisplay"), app: "-") { _ in }; t += 3
+    check(p.sessions["s1"]!.reaction(t) == .denkt, "alte Claude-Version: MessageDisplay allein zählt nicht")
+    pre("w1", "Bash", ["command": "ls"]); pre("w1", "Bash", ["command": "ls"], "PostToolUse"); t += 1
+    check(p.sessions["s1"]!.reaction(t) == .denkt, "ohne PostToolBatch bleibt es beim Denken")
+    p.handle(event("PostToolBatch"), app: "-") { _ in }; t += 1
+    check(p.sessions["s1"]!.reaction(t) == .denkt, "nach der ganzen Antwort: denken")
+    p.handle(event("MessageDisplay"), app: "-") { _ in }
+    check(p.sessions["s1"]!.reaction(t.addingTimeInterval(0.2)) == .antwortet, "Sprechblase, sobald der Text da ist"); t += 3
+    check(p.sessions["s1"]!.reaction(t) == .tippt, "Text fertig, schreibt weiter")
+    p.handle(event("MessageDisplay", agent: "h9"), app: "-") { _ in }
+    pre("w2", "Bash", ["command": "npm test"]); p.handle(event("MessageDisplay"), app: "-") { _ in }
+    check(p.sessions["s1"]!.reaction(t) == .testet, "verspätete Meldung stört das Werkzeug nicht")
+    p.handle(event("PostToolBatch", agent: "h9"), app: "-") { _ in }
+    pre("w2", "Bash", ["command": "npm test"], "PostToolUse"); t += 60
+    check(p.sessions["s1"]!.reaction(t) == .tippt, "Lücke in derselben Antwort: schreibt, auch lange")
+    p.handle(event("PostToolBatch"), app: "-") { _ in }
+    check(p.sessions["s1"]!.reaction(t) == .denkt, "danach denken")
+    p.handle(event("PreCompact"), app: "-") { _ in }; p.handle(event("PostCompact"), app: "-") { _ in }; t += 2
+    check(p.sessions["s1"]!.reaction(t) == .denkt, "nach dem Zusammenfassen: denken")
+    pre("d1", "Bash", ["command": "rm x"]); pre("d1", "Bash", ["command": "rm x"], "PermissionDenied"); t += 4
+    check(p.sessions["s1"]!.reaction(t) == .denkt, "nach dem Ablehnen: denken")
+    pre("3", "Agent", [:]); p.handle(event("SubagentStart", agent: "h1"), app: "-") { _ in }; p.handle(event("SubagentStart", agent: "h2"), app: "-") { _ in }
+    pre("4", "Read", ["file_path": "/b"], agent: "h1")
+    check(p.sessions["s1"]!.reaction(t) == .delegiert && Words.long(p.sessions["s1"]!, .delegiert, now: t).hasPrefix("lässt 2 Helfer arbeiten"), "Team")
+    pre("4", "Read", ["file_path": "/b"], "PostToolUse", agent: "h1")
+    check(p.sessions["s1"]!.reaction(t) == .delegiert, "Team bleibt")
+    for h in ["h1", "h2"] { p.handle(event("SubagentStop", agent: h), app: "-") { _ in } }
+    p.handle(event("Stop"), app: "-") { _ in }
+    check(p.sessions["s1"]!.reaction(t) == .geschafft, "nach langer Arbeit: geschafft")
+    p.handle(event("StopFailure", extra: ["error": "rate_limit"]), app: "-") { _ in }
+    check(p.sessions["s1"]!.reaction(t) == .limit, "Limit")
+    check(Classify.failure("max_output_tokens") == .fehler && Classify.failure("billing_error") == .fehler, "kein falsches Limit")
+    p.handle(event("Interrupt"), app: "-") { _ in }
+    check(p.sessions["s1"]!.reaction(t) == .gestoppt, "gestoppt"); t += 5; check(p.sessions["s1"]!.reaction(t) == .bereit, "wieder bereit")
+    let ask = p.handle(event("PermissionRequest", tool: "Bash", input: ["command": "x"]), app: "-") { _ in }!
+    check(p.sessions["s1"]!.reaction(t) == .darfIch, "darf ich"); t += 100; check(p.sessions["s1"]!.reaction(t) == .ungeduldig, "ungeduldig"); t += 300; check(p.sessions["s1"]!.reaction(t) == .huhu, "huhu")
+    p.deny(ask); check(p.sessions["s1"]!.reaction(t) == .abgelehnt, "na gut")
+    p.handle(event("PreCompact"), app: "-") { _ in }; t += 3; check(p.sessions["s1"]!.reaction(t) == .verdichtet, "sortiert")
+
+    // Kontext aus den Hook-Meldungen: Helfer haben ein eigenes Fenster und zählen nicht mit
+    p.handle(event("PreToolUse", tool: "Read", input: [:], extra: ["transcript_path": "/t/s1.jsonl", "context_window": ["context_window_size": 1_000_000]]), app: "-") { _ in }
+    p.handle(event("PreToolUse", tool: "Read", input: [:], agent: "h1", extra: ["transcript_path": "/t/h1.jsonl", "context_window": ["context_window_size": 200_000]]), app: "-") { _ in }
+    p.setContext("s1", 268_000); p.setContext("gibt-es-nicht", 1)
+    check(p.sessions["s1"]?.contextSize == 1_000_000 && p.sessions["s1"]?.transcript == "/t/s1.jsonl" && p.sessions["s1"]?.contextUsed == 268_000 && p.sessions["gibt-es-nicht"] == nil, "Kontext je Sitzung")
+    for (x, want) in [("ultracode: bau das um", true), ("bitte mit UltraCode.", true), ("ultracodes", false), ("ultra code", false), ("", false)] { check(Classify.asksForUltracode(x) == want, "Ultracode in \(x.debugDescription)") }
+
+    // Freizeit
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+    let noon = Date(timeIntervalSince1970: 12 * 3600)
+    let day = Set(stride(from: 0.0, to: 400, by: 1).map { Leisure.reaction(since: noon, now: noon + $0, calendar: cal) })
+    check(day.isSuperset(of: [.bereit, .gaehnt, .schlaeft]) && day.count >= 7, "abwechslungsreiche Freizeit: \(day.count)")
+
+    // Befehle einordnen
+    let commands: [(String, Reaction)] = [
+        ("npm test", .testet), ("cd app && CI=1 npm run test -- --watch=false", .testet), ("python3 -m pytest -q", .testet), ("swift test", .testet), ("tests/testen.sh 2>&1 | tail", .testet),
+        ("npm run build", .baut), ("xcodebuild -scheme X build", .baut), ("./bauen.sh", .baut), ("make", .baut), ("npm install && npm run build", .baut),
+        ("brew install jq", .installiert), ("pip3 install -r r.txt", .installiert), ("npm ci", .installiert),
+        ("git add -A && git commit -m 'npm test'", .sichert), ("git push origin main", .laedtHoch), ("git commit -m x && git push", .laedtHoch), ("git pull", .laedtRunter), ("curl -s https://x.y", .surft), ("curl -LO https://x.y/a.zip", .laedtRunter), ("curl -s http://127.0.0.1:8765/a.json", .liest),
+        ("rm -rf build", .raeumtAuf), ("npm run dev", .startet), ("open index.html", .startet), ("rg foo src", .sucht), ("sudo find / -name x", .sucht), ("cat a.txt | head", .liest), ("git status", .liest),
+        ("sleep 5", .geduldig), ("echo hallo", .befehl), ("python3 skript.py", .befehl), ("cat > x.txt <<'E'\nnpm test\ngit push\nE", .schreibt), ("", .befehl),
+    ]
+    let tricky: [(String, Reaction)] = [
+        // Nur lesen, auch wenn "test", "build" oder "make" im Dateinamen oder Suchtext steht
+        ("cat bauen.sh", .liest), ("sed -n 1,60p tests/Tests.swift", .liest), ("grep -nE \"a|make b|rm x\" src/x.c", .sucht), ("grep -n deploy notes.txt", .sucht), ("cat build.sh tools/x.py", .liest),
+        ("echo \"make clean; npm test\"", .befehl), ("git log --oneline | head -5", .liest), ("git -C /x/y log", .liest), ("ls -la tests/", .liest), ("/usr/bin/log show --last 5m | grep foo", .liest),
+        // Eingebettete Skripte überspringen, aber weiterlesen
+        ("set -e\npython3 -I - a b <<'E'\nimport os\nos.system('git push')\nE\ntests/testen.sh 2>&1 | tail -3", .testet), ("cat > m.swift <<'E'\nlet a = 1 // don't\nE\nswiftc m.swift && ./m", .baut), ("python3 - <<E\nprint('rm -rf x; make')\nE", .befehl),
+        ("cat <<EOF >> notes.md\nHallo\nEOF", .schreibt), ("git commit -m \"$(cat <<'EOF'\nfix: don't (break) things; npm test\nEOF\n)\"", .sichert),
+        // Ketten, Schleifen, Zuweisungen
+        ("S=/tmp/x; rm -rf $S; mkdir -p $S; grep -rn foo src", .sucht), ("rm -f a.tmp && ls", .raeumtAuf), ("rm a.txt && sleep 1.5", .raeumtAuf), ("sleep 5; tail -3 x.log", .liest), ("for f in *.txt; do rm \"$f\"; done", .raeumtAuf), ("P=$(pgrep -x Foo); echo \"$P\"", .befehl), ("if ! make; then echo kaputt; fi", .baut),
+        ("A=\"x y\" npm test", .testet), ("python3 run.py 2>&1 | grep FEHLER", .befehl), ("echo hi > /dev/null", .befehl), ("echo \"a -> b\"", .befehl), ("echo hi > a.txt", .schreibt), ("sed -i '' 's/a/b/' x.txt", .aendert), ("sed -n 's/-i//p' x", .liest),
+        ("bash scripts/deploy.sh", .befehl), ("./deploy.sh prod", .laedtHoch), ("sh tests/run.sh", .testet), ("npm run dev &", .startet), ("make clean", .raeumtAuf), ("sleep 4; F=$(ls -t x | head -1); python3 a.py", .befehl), ("xcrun simctl list", .iphone), ("osascript -e 'tell app \"Finder\" to beep'", .steuert),
+        ("cd x \\\n  && npm ci", .installiert), ("cat 'offen", .liest), ("echo $((1 + 2)) # npm test", .befehl), ("cat <<<\"npm test\"", .liest),
+    ]
+    for (c, want) in tricky { let got = Classify.command(c); check(got == want, "\(c.debugDescription): \(got) statt \(want)") }
+    for (c, want) in commands { let got = Classify.command(c); check(got == want, "\(c.debugDescription): \(got) statt \(want)") }
+    for (tool, want) in [("mcp__x__spotify_play", .musik), ("mcp__a__send_message", .post), ("mcp__Claude_Browser__navigate", .browst), ("mcp__computer-use__app_click", .steuert),
+                         ("mcp__ccd_turn__update_plan", .hakt), ("mcp__x__generate_image", .malt), ("mcp__x__list_calendar", .termine), ("mcp__x__foo", .werkzeug), ("WebFetch", .surft),
+                         ("mcp__Claude_Browser__read_console_messages", .browst), ("mcp__ccd_session_mgmt__search_session_transcripts", .liest), ("mcp__0adb1234-0000-4000-8000-000000000000__foo", .werkzeug), ("mcp__a1b2c3d4-0000-4000-8000-000000000004__search_threads", .post),
+                         ("mcp__notizen__vault_read", .liest), ("mcp__notizen__vault_write", .schreibt), ("mcp__claude-artifacts__read_file", .liest), ("mcp__a1b2c3d4-0000-4000-8000-000000000007__search_articles", .forscht), ("mcp__terminal__run_in_terminal", .befehl), ("mcp__scrapling__make_request", .surft),
+                         ("mcp__claude-in-chrome__computer", .browst), ("mcp__a1b2c3d4-0000-4000-8000-000000000006__get_currently_playing", .musik), ("SendUserFile", .zeigt)] as [(String, Reaction)] {
+        let got = Classify.tool(tool, [:]); check(got == want, "\(tool): \(got) statt \(want)")
+    }
+
+    // Ein anderes Werkzeug darf eine offene Anfrage nicht wegräumen
+    let (a5, r5) = send(event("PermissionRequest", tool: "Bash", input: ["command": "a"]))
+    _ = send(event("PostToolUse", tool: "Bash", input: ["command": "b"]))
+    check(r5.called == 0 && s.asks.count == 1, "parallele Werkzeuge")
+    s.hangUp(a5!.id)
+    check(s.asks.isEmpty && r5.called == 0, "aufgelegt")
+    // In Claude selbst erlaubt: Danach läuft der Befehl, und das Tierchen wartet nicht mehr auf dich
+    _ = send(event("PreToolUse", tool: "Bash", input: ["command": "npm test"], extra: ["tool_use_id": "u9"]))
+    let (a6, _) = send(event("PermissionRequest", tool: "Bash", input: ["command": "npm test"]))
+    t += 90
+    check(s.sessions["s1"]!.reaction(t) == .ungeduldig, "wartet auf Erlaubnis")
+    s.hangUp(a6!.id)
+    check(s.sessions["s1"]!.reaction(t) == .testet, "nach dem Erlauben in Claude: \(s.sessions["s1"]!.reaction(t))")
+    _ = send(event("PostToolUse", tool: "Bash", input: ["command": "npm test"], extra: ["tool_use_id": "u9"]))
+    check(s.sessions["s1"]!.reaction(t) == .denkt, "danach denken")
+    // Uneindeutige Fragen und Pläne: nur "In Claude öffnen"
+    for (tool, input) in [("AskUserQuestion", ["questions": [q("X?", ["a"]), q("X?", ["b"])]]), ("ExitPlanMode", ["plan": "p"])] as [(String, [String: Any])] {
+        let (a, r) = send(event("PermissionRequest", tool: tool, input: input))
+        s.allow(a!); s.deny(a!); s.answer(a!, choices: [[0], [0]])
+        var only = false; if case .openOnly = a!.kind { only = true }
+        check(only && r.called == 0, "\(tool): nur öffnen")
+        s.hangUp(a!.id)
+    }
+
+    // Welche Sitzung gezeigt wird
+    let s2 = Store(); s2.now = { t }
+    for id in ["alt", "neu", "ruhig"] { s2.handle(event("UserPromptSubmit", id), app: "-") { _ in } }
+    s2.handle(event("Interrupt", "ruhig"), app: "-") { _ in }
+    let f: (String) -> Date? = { ["alt": Date(timeIntervalSince1970: 1), "neu": Date(timeIntervalSince1970: 2), "ruhig": Date(timeIntervalSince1970: 3)][$0] }
+    check(s2.focus(focused: f)?.id == "neu", "zuletzt geöffnete arbeitende Sitzung")
+    check(s2.focus(viewed: "ruhig", focused: f)?.id == "ruhig", "der Chat vor dir gewinnt, auch wenn ein anderer arbeitet")
+    check(s2.focus(viewed: "alt", focused: f)?.id == "alt", "Wechsel zum anderen Chat")
+    check(s2.focus(viewed: "unbekannt", focused: f)?.id == "neu", "unbekannter Chat: weiter wie bisher")
+    s2.adopt("unbekannt", cwd: "/x/Garten")
+    check(s2.focus(viewed: "unbekannt", focused: f).map { $0.reaction(t) == .bereit && $0.cwd == "/x/Garten" } == true, "aufgenommener Chat ist ruhig")
+    s2.adopt("neu", cwd: "/falsch"); check(s2.sessions["neu"]?.activity == .thinking, "Aufnehmen überschreibt nichts")
+    s2.handle(event("UserPromptSubmit", "unbekannt"), app: "-") { _ in }; check(s2.sessions["unbekannt"]?.activity == .thinking, "meldet sich dann selbst")
+    s2.forget("unbekannt"); check(s2.sessions["unbekannt"] == nil, "vergessen")
+    let (askAlt, _) = (s2.handle(event("PermissionRequest", "alt", tool: "Bash", input: ["command": "x"]), app: "-") { _ in }, 0)
+    check(s2.focus(focused: f)?.id == "alt", "wer dich braucht, geht vor")
+    check(s2.focus(viewed: "neu", focused: f)?.id == "alt", "eine Frage geht auch vor den Chat vor dir")
+    check(s2.focus(viewed: "neu", hidden: [askAlt!.id], focused: f)?.id == "neu", "weggeklappte Frage gibt den Chat vor dir frei")
+    t += 3 * 3600; s2.tidy()
+    check(s2.sessions["neu"]?.activity == .idle, "vergessene Sitzung arbeitet nicht ewig")
+
+    // Vollständig sichtbare Befehle
+    check(FullText.lines("npm test", perLine: 20, maxLines: 2) == ["npm test"], "kurz")
+    check(FullText.lines(String(repeating: "a", count: 41), perLine: 20, maxLines: 2) == nil, "zu lang")
+    check(FullText.lines("abcd efgh", perLine: 5, maxLines: 2) == ["abcd␣", "efgh"], "Leerzeichen am Rand sichtbar")
+    for bad in ["ls\nrm x", "ls\u{202E}x", "ls\u{200B}", "\u{0430}bc", "ls\u{00AD}", "a\tb", "a\u{0301}", "a\u{00A0}b", ""] {
+        check(FullText.lines(bad, perLine: 50, maxLines: 2) == nil, "unsichtbar/mehrdeutig: \(bad.debugDescription)")
+    }
+}
+
+/// Kontext, Limit und Ultracode aus den Dateien und Texten von Claude Code.
+func values() {
+    let fm = FileManager.default, dir = NSTemporaryDirectory() + "tierchen-werte-" + UUID().uuidString
+    defer { try? fm.removeItem(atPath: dir) }
+    try! fm.createDirectory(atPath: dir + "/projekte/p", withIntermediateDirectories: true)
+    let root = dir + "/projekte/", file = root + "p/a.jsonl"
+    func write(_ lines: [String], to f: String? = nil) { try! Data((lines.joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: f ?? file)) }
+    func said(_ a: Int, _ b: Int, _ c: Int, side: Bool = false) -> String {
+        #"{"isSidechain":\#(side),"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":\#(a),"cache_creation_input_tokens":\#(b),"cache_read_input_tokens":\#(c),"output_tokens":999}}}"#
+    }
+    let user = #"{"type":"user","message":{"content":"Text mit \"type\":\"assistant\" darin"}}"#
+    let compact = #"{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":393000,"postTokens":41000}}"#
+    func tokens(_ lines: [String]) -> Int? { write(lines); return Transcript.contextTokens(file, root: root) }
+    check(tokens([said(1, 2, 3), user, said(2, 1000, 267_000), user]) == 268_002, "letzte Antwort zählt")
+    check(tokens([said(2, 1000, 267_000), said(1, 1, 5000, side: true), user]) == 268_002, "Helfer zählen nicht")
+    check(tokens([said(2, 1000, 267_000), compact, user]) == 41_000, "nach dem Aufräumen")
+    check(tokens([compact, said(2, 0, 50_000), said(0, 0, 0)]) == 50_002, "leere Antwort überspringen")
+    check(tokens([user]) == nil && tokens([]) == nil && tokens(["kein json \"type\":\"assistant\""]) == nil, "nichts gefunden")
+    let huge = #"{"type":"user","x":""# + String(repeating: "a", count: 5 << 20) + #""}"#
+    check(tokens([said(1, 0, 70_000), huge]) == 70_001, "hinter einer 5-MB-Zeile gefunden")
+    write([said(1, 0, 9)], to: dir + "/fremd.jsonl"); write([said(1, 0, 9)], to: root + "p/a.txt")
+    check(Transcript.contextTokens(dir + "/fremd.jsonl", root: root) == nil && Transcript.contextTokens(root + "../fremd.jsonl", root: root) == nil
+        && Transcript.contextTokens(root + "p/a.txt", root: root) == nil, "liest nur Protokolle von Claude Code")
+
+    for (n, want) in [(0, "0"), (400, "1k"), (268_002, "268k"), (999_499, "999k"), (999_600, "1M"), (1_000_000, "1M"), (1_250_000, "1,3M"), (200_000, "200k")] { check(Gauge.tokens(n) == want, "\(n) → \(Gauge.tokens(n))") }
+    check(Gauge.context(used: 268_002, size: 1_000_000).value == "268k / 1M" && Gauge.context(used: 5000, size: nil).value == "5k" && Gauge.context(used: nil, size: 200_000).part == nil, "Kontextanzeige")
+    let gauge = Gauge.context(used: 268_002, size: 1_000_000, compact: 367_000)
+    check(gauge.value == "268k / 1M" && gauge.mark == 0.367 && Gauge.context(used: 1, size: 1_000_000).mark == nil && Gauge.context(used: 1, size: 200_000, compact: 367_000).mark == nil, "Strich bei Auto-Compact, oben bleibt 1M")
+
+    // Ab wann von selbst zusammengefasst wird, steht in den Einstellungen von Claude Code
+    let home = dir + "/zuhause", place = dir + "/projekt"
+    for d in [home, place] { try! fm.createDirectory(atPath: d + "/.claude", withIntermediateDirectories: true) }
+    func compactPoint(_ settings: String, _ model: String = "claude-opus-5-6", size: Int = 1_000_000, project: String = "{}", served: String = "{}") -> Int? {
+        write([settings], to: home + "/.claude/settings.json"); write([project], to: place + "/.claude/settings.json"); write([served], to: home + "/.claude.json")
+        return AutoCompact.point(model: model, size: size, folder: place, home: home)
+    }
+    let blanket = #"{"a":{"x":"}"},"cachedFeatureFlags":{"tengu_glimmering_blanket":{"windows":{"claude-opus-5-6":400000},"hostPercent":92},"b":1}}"#
+    let own = #"{"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":400000},"claude-sonnet-5-5":{"autoCompactWindow":1000000},"claude-fable-5":{"autoCompactWindow":"auto"}}}"#
+    check(compactPoint("{}", served: blanket) == 367_000 && compactPoint("{}", "claude-opus-5-6[1m]", served: blanket) == 367_000, "Vorgabe für das Modell")
+    check(compactPoint("{}") == 967_000 && compactPoint("{}", size: 200_000, served: blanket) == 167_000, "ohne Vorgabe das ganze Fenster")
+    check(compactPoint(own, "claude-opus-5-5") == 367_000 && compactPoint(own, "claude-sonnet-5-5", served: blanket) == 967_000 && compactPoint(own, "claude-fable-5") == 967_000, "eigene Einstellung je Modell")
+    check(compactPoint(#"{"autoCompactEnabled":false}"#, served: blanket) == nil && compactPoint(#"{"env":{"DISABLE_AUTO_COMPACT":"1"}}"#, served: blanket) == nil && compactPoint("{}", "", served: blanket) == nil, "ausgeschaltet oder unbekannt: kein Strich")
+    check(compactPoint(#"{"autoCompactWindow":600000}"#, project: #"{"autoCompactWindow":300000}"#) == 267_000 && compactPoint("kaputt", project: "", served: "{") == 967_000, "Projekt geht vor, kaputte Dateien stören nicht")
+    check(compactPoint(own, "claude-opus-5-5", project: #"{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"500k"}}"#) == 467_000 && AutoCompact.number("1m") == 1_000_000 && AutoCompact.number("auto") == nil, "Umgebungsvariable geht vor")
+
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Europe/Berlin")!
+    let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 11, minute: 21, second: 59))!
+    let text = "You are using your subscription\n\nCurrent session: 29% used · 1h 11m of 5h · resets Dec 22 at 3:10pm (Europe/Berlin)\nCurrent week (all models): 88% used · resets Dec 24 at 9pm (Europe/Berlin)"
+    let v = PlanLimit.parse(text, at: now)!
+    check(Gauge.limit(v, now: now, calendar: cal) == Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29), "Limit: \(Gauge.limit(v, now: now, calendar: cal))")
+    let night = cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 22))!
+    check(PlanLimit.parse("Current session: 3.5% used · resets Dec 23 at 2am (Europe/Berlin)", at: night)?.resets == night.addingTimeInterval(4 * 3600), "über Mitternacht")
+    check(PlanLimit.parse("Current session: 0% used", at: now) == PlanLimit.Value(percent: 0, resets: nil, at: now) && PlanLimit.parse("Current week: 88% used", at: now) == nil && PlanLimit.parse("", at: now) == nil, "ohne Uhrzeit, ohne Angabe")
+    check(Gauge.limit(v, now: now + 1800, calendar: cal).old && !Gauge.limit(v, now: now + 600, calendar: cal).old, "alte Werte sind grau")
+    check(Gauge.limit(v, now: now + 4 * 3600).value == "–" && Gauge.limit(nil, now: now).value == "–", "nach Ablauf nichts behaupten")
+    // Wochenlimit
+    check(v.week == 88 && v.weekResets == cal.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 21)), "Woche: \(String(describing: v.weekResets))")
+    let head = "Current session: 55% used · resets Dec 22 at 3:10pm (Europe/Berlin)\n"
+    func week(_ line: String) -> PlanLimit.Value? { PlanLimit.parse(head + line, at: now) }
+    let w = week("Current week (Opus): 70% used · resets Dec 23 at 1am (Europe/Berlin)\nCurrent week (all models): 13% used · day 2 of 7 · resets Dec 28 at 1am (Europe/Berlin)")!
+    check(w.week == 13 && w.weekResets == cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 1)) && w.percent == 55, "alle Modelle, nicht nur eins")
+    let shown = Week(w, now: now, calendar: cal)
+    check(shown.part == 0.13 && shown.until == "MO" && !shown.old && abs(shown.gone! - 0.2046) < 0.001, "Anzeige: \(shown)")
+    check(week("Current week: 9.5% used · resets Jan 2, 1:30am (Europe/Berlin)")?.weekResets == nil && week("Current week: 9.5% used · resets Dec 29, 1:30am (Europe/Berlin)")?.weekResets == cal.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 1, minute: 30)), "andere Schreibweise; nichts, was über eine Woche weg ist")
+    let silvester = cal.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 9))!
+    check(PlanLimit.parse(head + "Current week: 1% used · resets Jan 4 at 1am (Europe/Berlin)", at: silvester)?.weekResets == cal.date(from: DateComponents(year: 2027, month: 1, day: 4, hour: 1)), "über den Jahreswechsel")
+    check(PlanLimit.parse(head, at: now)?.week == nil && Week(nil, now: now) == Week() && Week(PlanLimit.parse(head, at: now), now: now) == Week(), "ohne Angabe unbekannt")
+    check(Week(w, now: now + 4 * 3600).old && !Week(w, now: now + 2 * 3600).old && Week(w, now: now + 6 * 86400).part == nil, "alte Werte sind blass, nach Ende der Woche nichts behaupten")
+    var late = w; late.weekResets = now - 60
+    check(Week(late, now: now).part == 0, "neue Woche beginnt bei null")
+    let kept = PlanLimit.Value(percent: 60, resets: nil, at: now + 60, week: 14).keepingWeek(of: w)
+    check(kept.week == 14 && kept.weekResets == w.weekResets && PlanLimit.Value(percent: 1, resets: nil, at: now + 7 * 86400, week: 1).keepingWeek(of: w).weekResets == nil, "Ende der Woche bleibt bekannt, solange es stimmt")
+    write([#"{"version":1,"samples":[{"t":1797800000000,"u":{"fh":5,"sd":4}},{"t":1797900000000,"u":{"fh":0,"sd":6}}]}"#], to: dir + "/verlauf.json")
+    check(PlanLimit.savedByApp(dir + "/verlauf.json")?.week == 6 && PlanLimit.savedByApp(dir + "/verlauf.json")?.percent == 0, "Verlauf der Claude-App")
+    // Wie oft gefragt wird, richtet sich nach dem Tempo
+    func at(_ min: Double, _ percent: Double) -> PlanLimit.Value { PlanLimit.Value(percent: percent, resets: nil, at: now.addingTimeInterval(min * 60)) }
+    check(PlanLimit.rate([]) == nil && PlanLimit.rate([at(0, 5)]) == nil && PlanLimit.rate([at(0, 5), at(1, 9)]) == nil, "zu wenig oder zu dicht beieinander: Tempo unbekannt")
+    check(PlanLimit.rate([at(0, 10), at(5, 20)]) == 2 && PlanLimit.rate([at(0, 10), at(5, 20), at(10, 20)]) == 0 && PlanLimit.rate([at(0, 10), at(4, 14), at(5, 15)]) == 1, "Tempo aus den letzten beiden Werten")
+    check(PlanLimit.rate([at(0, 96), at(5, 1)]) == nil, "nach dem Zurücksetzen kein negatives Tempo")
+    let d = LimitPace.dynamisch
+    check(d.seconds(rate: nil, working: true) == 300 && d.seconds(rate: nil, working: false) == 900 && d.seconds(rate: 0, working: false) == 900, "dynamisch: ruhig 5 und 15 Minuten")
+    check(d.seconds(rate: 0.5, working: true) == 240 && d.seconds(rate: 1, working: true) == 120 && d.seconds(rate: 9, working: true) == 120 && d.seconds(rate: 0.1, working: true) == 300, "dynamisch: je schneller, desto öfter, nie unter 2 Minuten")
+    check([LimitPace.zwei, .fuenf, .zehn, .fuenfzehn, .dreissig].map { $0.seconds(rate: 9, working: false) } == [120, 300, 600, 900, 1800] && LimitPace.allCases.allSatisfy { $0.seconds(rate: 99, working: true) >= LimitPace.shortest }, "feste Abstände bleiben fest")
+    check(Gauge.limit(at(0, 5), now: now + 25 * 60).old && !Gauge.limit(at(0, 5), now: now + 25 * 60, every: 1800).old && Gauge.limit(at(0, 5), now: now + 36 * 60, every: 1800).old, "bei 30 Minuten Abstand gilt der Wert nicht vorher als alt")
+    check(!PlanLimit.signedByAnthropic("/bin/ls") && !PlanLimit.signedByAnthropic("/gibt/es/nicht"), "fremde Programme werden nicht gestartet")
+
+    // Ultracode steht in der Datei der Claude-App; eine Änderung wird ohne neue Nachricht bemerkt
+    let sessions = dir + "/sitzungen", f = sessions + "/a/b/local_1.json"
+    try! fm.createDirectory(atPath: sessions + "/a/b", withIntermediateDirectories: true)
+    func save(_ on: Bool) { write([#"{"sessionId":"local_1","cliSessionId":"c1","title":"T","cwd":"/x/Y","lastFocusedAt":1,"sessionSettings":{"ultracode":\#(on)}}"#], to: f) }
+    save(false)
+    let desk = DeskStore(root: sessions)
+    var states: [Bool] = []
+    func look() { desk.refresh(force: true) { states.append(desk.sessions["c1"]?.ultracode ?? false) } }
+    func wait(_ s: Double, _ ok: () -> Bool) { let end = Date() + s; while !ok(), Date() < end { RunLoop.main.run(until: Date() + 0.05) } }
+    look(); wait(3) { !states.isEmpty }
+    write([#"{"sessionId":"local_2","title":"Neu","cwd":"/x/Garten","lastFocusedAt":5000,"model":"claude-opus-5-6"}"#], to: sessions + "/a/b/local_2.json")
+    write([#"{"sessionId":"local_3","cliSessionId":"c3","lastAssistantCliSessionId":"c3alt","title":"Alt","cwd":"/x/Alt","lastFocusedAt":4000}"#], to: sessions + "/a/b/local_3.json")
+    var n = states.count; look(); wait(3) { states.count > n }
+    check(desk.focusedChat?.localID == "local_2" && desk.focusedChat?.ids == [] && desk.sessions["local_2"]?.project == "Garten" && desk.focusedChat?.model == "claude-opus-5-6", "neuer Chat ohne Sitzung wird erkannt")
+    write([#"{"sessionId":"local_3","cliSessionId":"c3","lastAssistantCliSessionId":"c3alt","title":"Alt","cwd":"/x/Alt","lastFocusedAt":6000}"#], to: sessions + "/a/b/local_3.json")
+    n = states.count; look(); wait(3) { states.count > n }
+    check(desk.focusedChat?.localID == "local_3" && desk.focusedChat?.ids == ["c3", "c3alt"], "Wechsel zurück, aktuelle Sitzung zuerst")
+    let known = "0b1c2d3e-0000-4000-8000-000000000001"
+    try! fm.createDirectory(atPath: root + "q", withIntermediateDirectories: true); write([said(1, 0, 9)], to: root + "q/\(known).jsonl")
+    check(Transcript.find(known, root: root)?.hasSuffix("q/\(known).jsonl") == true && Transcript.find("../fremd", root: root) == nil && Transcript.find("local_2", root: root) == nil, "Protokoll zu einer Sitzung finden")
+    desk.watch(look)
+    RunLoop.main.run(until: Date() + 0.5)
+    save(true); wait(5) { states.last == true }
+    check(states.first == false && states.last == true, "Ultracode-Schalter bemerkt: \(states)")
+}
+
+/// Was der große Reaktionstest vom 22.12.2026 gefunden hat (docs/accuracy.md). Jeder Fehler ist hier ein fester Test.
+func bigTest() {
+    var t = Date(timeIntervalSince1970: 3_000_000)
+    var s = Store()
+    func start() { s = Store(); s.now = { t }; tell("UserPromptSubmit"); t += 5 }
+    func tell(_ name: String, _ tool: String? = nil, _ input: [String: Any] = [:], id: String = "x", agent: String? = nil, _ extra: [String: Any] = [:]) {
+        s.handle(event(name, tool: tool, input: input, agent: agent, extra: extra.merging(["tool_use_id": id]) { $1 }), app: "-") { _ in }
+    }
+    func note(_ name: String, _ extra: [String: Any]) { s.handle(event(name, extra: extra), app: "-") { _ in } }
+    func shows(_ want: Reaction, after: Double = 0, _ what: String) { let got = s.sessions["s1"]!.reaction(t + after); check(got == want, "\(what): \(got) statt \(want)") }
+    func says(after: Double = 0) -> String { let x = s.sessions["s1"]!; return Words.long(x, x.reaction(t + after), now: t + after) }
+    let test = ["command": "npm test"]
+
+    // 1. Nicht "fertig", solange im Hintergrund etwas läuft
+    func task(_ type: String, _ command: String, _ about: String = "", _ status: String = "running") -> [String: Any] { ["id": "b1", "type": type, "status": status, "description": about, "command": command] }
+    start(); note("Stop", ["background_tasks": [task("shell", "npm run build")]]); shows(.baut, "Bau im Hintergrund")
+    check(says() == "baut im Hintergrund weiter", "Text zum Hintergrund: \(says())"); s.markSeen("s1"); shows(.baut, after: 1000, "bleibt auch, wenn du den Chat ansiehst")
+    check(s.sessions["s1"]!.reaction(t + 3 * 3600) != .baut, "irgendwann gilt es als vergessen")
+    note("UserPromptSubmit", ["prompt": "<task-notification>\n<task-id>b1</task-id>"]); shows(.klingelt, after: 0.5, "Ergebnis kommt zurück"); shows(.denkt, after: 3, "dann nachdenken")
+    t += 5; note("Stop", ["background_tasks": [[String: Any]]()]); check([.fertigKurz, .fertig, .geschafft].contains(s.sessions["s1"]!.reaction(t)), "jetzt wirklich fertig")
+    for (x, want) in [(task("shell", "npm run dev"), nil), (task("shell", "python3 -m http.server 80"), nil), (task("shell", "tail -f x.log"), nil), (task("shell", "npm test", "", "completed"), nil), (task("shell", "./x", "Wait for the export"), .geduldig), (task("workflow", ""), .delegiert), (task("monitor", ""), .geduldig)] as [([String: Any], Reaction?)] {
+        check(Classify.behind(x) == want, "Hintergrund \(x): \(String(describing: Classify.behind(x)))")
+    }
+    // 2. Agents im Hintergrund überschreiben Claudes eigene Arbeit nicht
+    start(); tell("SubagentStart", agent: "h1"); tell("PreToolUse", "Bash", test, id: "m"); t += 2
+    tell("PreToolUse", "Read", ["file_path": "/a"], id: "h", agent: "h1"); shows(.testet, after: 1, "Agent liest nebenher")
+    tell("PostToolUseFailure", "Read", ["file_path": "/a"], id: "h", agent: "h1"); shows(.testet, after: 0.5, "sein Stolperer zählt nicht")
+    // 6. Die Aufgabenliste verdeckt nichts
+    start(); tell("PreToolUse", "Bash", test, id: "1"); tell("PreToolUse", "mcp__ccd_turn__update_plan", ["advance": true], id: "2"); shows(.testet, after: 0.5, "Liste neben Tests")
+    start(); tell("PreToolUse", "TaskUpdate", id: "1"); tell("PostToolUse", "TaskUpdate", id: "1"); shows(.hakt, after: 0.5, "abhaken"); shows(.denkt, after: 2, "danach")
+    tell("PreToolUse", "Bash", test, id: "2"); shows(.testet, after: 0.1, "echte Arbeit danach sofort"); shows(.testet, after: 0.5, "und ohne Haken dazwischen")
+    start(); tell("PreToolUse", "mcp__ccd_turn__update_plan", ["items": [["content": "a", "status": "in_progress"], ["content": "b", "status": "pending"]]]); shows(.plant, after: 0.5, "neue Liste ist ein Plan")
+    // 7. Lange Schritte: nur das Unbekannte "dauert"
+    for (c, want) in [("npm run build", Reaction.baut), ("git push", .laedtHoch), ("./unbekannt", .dauert)] { start(); tell("PreToolUse", "Bash", ["command": c]); shows(want, after: 180, "\(c) nach 3 Minuten") }
+    // Zweite Live-Runde: Nach 10 Minuten bricht Claude Code ab, "schwitzt" war deshalb nie zu erreichen
+    start(); tell("PreToolUse", "Bash", ["command": "./unbekannt"]); shows(.befehl, after: 119, "unbekannt, noch kurz"); shows(.dauert, after: 299, "unbekannt, fast 5 Minuten"); shows(.schwitzt, after: 301, "unbekannt, über 5 Minuten")
+    // 8. Nichts gefunden ist kein Stolperer
+    start(); tell("PreToolUse", "Bash", ["command": "grep x y"]); tell("PostToolUseFailure", "Bash", ["command": "grep x y"], ["error": "Exit code 1"]); shows(.denkt, after: 0.2, "Suche ohne Treffer")
+    tell("PostToolUseFailure", "Bash", ["command": "grep x y"], ["error": "Exit code 2\ngrep: y: No such file"]); shows(.hoppla, after: 0.2, "echter Fehler")
+    tell("PreToolUse", "Bash", test); shows(.testet, after: 0.9, "danach zählt schnell die neue Arbeit")
+    // 10. Zusammenfassung ohne Ende-Meldung
+    start(); note("PreCompact", ["trigger": "auto"]); shows(.verdichtet, after: 2, "von selbst"); shows(.denkt, after: 21, "von selbst, längst weiter")
+    start(); note("PreCompact", ["trigger": "manual"]); shows(.verdichtet, after: 90, "von dir gestartet, dauert wirklich")
+    note("MessageDisplay", ["delta": "Weiter."]); shows(.antwortet, after: 0.2, "es geht weiter"); shows(.denkt, after: 3, "Zusammenfassen ist vorbei")
+    // Zweiter Durchgang: Ein Befehl im Hintergrund ist sofort "fertig" und war deshalb nie zu sehen
+    let server: [String: Any] = ["command": "python3 -m http.server 80", "run_in_background": true]
+    start(); tell("PreToolUse", "Bash", server); tell("PostToolUse", "Bash", server); shows(.startet, after: 1, "Server im Hintergrund"); shows(.denkt, after: 3, "danach denken")
+    t += 0.2; tell("PreToolUse", "Bash", test); shows(.testet, after: 0.9, "verdeckt die nächste Arbeit nur kurz")
+    // 11. Antwort an dich
+    start(); tell("PostToolBatch"); note("MessageDisplay", ["delta": "Ich teste jetzt."]); shows(.antwortet, after: 0.3, "Zwischentext"); check(says(after: 0.3).hasPrefix("sagt dir kurz Bescheid"), says(after: 0.3))
+    t += 0.1; tell("PreToolUse", "Bash", test); shows(.testet, after: 0.9, "Sprechblase verdeckt Arbeit nur kurz")
+    start(); note("MessageDisplay", ["delta": "\n"]); shows(.denkt, after: 0.2, "leerer Text")
+    start(); note("Stop", ["last_assistant_message": "Fertig."]); shows(.antwortet, after: 1, "Antwort"); check(says(after: 1) == "schreibt dir die Antwort", says(after: 1)); shows(.fertigKurz, after: 3, "dann fertig")
+    start(); tell("PreToolUse", "mcp__ccd_turn__wrap_up"); tell("PostToolUse", "mcp__ccd_turn__wrap_up"); shows(.antwortet, after: 5, "nach dem Abschluss kommt immer die Antwort")
+
+    // 3.–5. Befehle samt Beschreibung und eingebetteten Skripten
+    let change = "python3 - <<'E'\np='a.py'\ns=open(p).read()\ns=s.replace('a','b')\nopen(p,'w').write(s)\nE"
+    for (c, about, want) in [
+        (change, "", .aendert), (change + "\ngrep -n b a.py", "Show the call sites", .aendert), ("python3 -c \"import json; print(sum(json.load(open('a.json'))))\"; sleep 3", "", .daten),
+        ("python3 - <<'E'\nfrom PIL import Image\nimg.save('a.png')\nE", "", .malt), ("python3 - <<'E'\nopen('neu.py','w').write('x')\nE", "", .schreibt),
+        ("python3 x.py", "Draw a small chart as PNG", .malt), ("./x", "Count menu items before and after quitting", .daten), ("cat a.json", "Print statistics per region", .daten), ("cat a.json", "Show the settings", .liest),
+        ("grep -rl alt src | xargs sed -i '' 's/alt/neu/g'", "Find the old name and replace it everywhere", .aendert), ("grep -rl alt src | xargs sed -i '' 's/alt/neu/g'", "", .aendert), ("grep -rn x src", "Check who else uses x", .sucht),
+        ("printf 'x' > a.swift && xcrun swiftc -o a a.swift && ./a", "Compile a small program", .baut), ("swiftc a.swift && ./a", "Render the overview", .malt), ("npm test", "Check that nothing broke", .testet), ("git push", "Show the result", .laedtHoch),
+        ("cp a.json a.json.bak", "", .kopiert), ("cp a.json a.json.bak", "Back up the settings", .sichert), ("cmp a b && echo gleich", "", .prueft), ("./x --verify", "Verify the signature", .prueft), ("pkill -f server", "", .raeumtAuf), ("killall Dock", "", .raeumtAuf),
+        ("osascript -e 'tell application \"X\" to quit'; sleep 1; open X.app", "Quit the old instance and launch the new one", .startet), ("curl -s https://x.y | head", "Search the archive for images", .recherchiert), ("screencapture -x a.png", "", .fotografiert),
+        ("sleep 30; echo fertig", "", .geduldig), ("sleep 30", "Pause before the next step", .geduldig), ("./export; sleep 2", "", .befehl), ("./a", "Dateien ändern", .aendert), ("./a", "Code lesen", .liest), ("./a", "Irgendwas", .befehl),
+    ] as [(String, String, Reaction)] { let got = Classify.command(c, about: about); check(got == want, "\(c.debugDescription) «\(about)»: \(got) statt \(want)") }
+    // 12. Werkzeuge
+    for (tool, input, want) in [
+        ("mcp__computer-use__screenshot", [:], .fotografiert), ("mcp__Claude_Browser__computer", ["action": "screenshot"], .fotografiert), ("mcp__Claude_Browser__computer", ["action": "left_click"], .browst), ("mcp__computer-use__wait", [:], .geduldig),
+        ("Artifact", [:], .laedtHoch), ("mcp__claude-artifacts__publish_files", [:], .laedtHoch), ("mcp__claude-artifacts__reply_comment", [:], .post), ("TaskStop", [:], .raeumtAuf), ("mcp__terminal__read_terminal", [:], .liest), ("mcp__terminal__run_in_terminal", ["command": "npm test"], .testet),
+        ("mcp__a1b2c3d4-0000-4000-8000-000000000008__get_sleep_data", [:], .trainiert), ("mcp__a1b2c3d4-0000-4000-8000-000000000003__get_exercise_history", [:], .trainiert), ("mcp__a1b2c3d4-0000-4000-8000-000000000001__generate", [:], .malt), ("mcp__a1b2c3d4-0000-4000-8000-000000000005__search_trials", [:], .forscht),
+        ("mcp__a1b2c3d4-0000-4000-8000-000000000002__read", [:], .liest), ("mcp__a1b2c3d4-0000-4000-8000-000000000002__update", [:], .aendert), ("mcp__visualize__read_me", [:], .lernt), ("mcp__ccd_view__show_pane", [:], .zeigt), ("mcp__ccd_session_mgmt__send_message", [:], .delegiert), ("ReadNotifications", [:], .liest),
+        ("Write", ["file_path": "/u/.claude/projects/x/memory/a.md"], .merkt), ("Write", ["file_path": "/x/a.md"], .schreibt),
+    ] as [(String, [String: Any], Reaction)] { let got = Classify.tool(tool, input); check(got == want, "\(tool): \(got) statt \(want)") }
+}
+
+/// Echter Weg: Hook-Programm → privater Socket → Antwort auf stdout.
+/// Zählt die gerade aktiven Agents: aus Meldungen und aus den Protokollen der Workflows.
+func agents() {
+    var t = Date(timeIntervalSince1970: 2_000_000)
+    let s = Store()
+    s.now = { t }
+    func tell(_ name: String, _ agent: String? = nil, tool: String? = nil, _ extra: [String: Any] = [:]) { s.handle(event(name, tool: tool, agent: agent, extra: extra), app: "-") { _ in } }
+    var running: Int { s.sessions["s1"]!.agentsRunning }
+    tell("UserPromptSubmit"); tell("PreToolUse", tool: "Agent"); tell("SubagentStart", "a1"); tell("SubagentStart", "a2")
+    check(running == 2, "zwei aktiv")
+    tell("PreToolUse", "a3", tool: "Read"); tell("PreToolUse", "a3", tool: "Bash"); tell("SubagentStop", "a1")
+    check(running == 2, "nur aktive zählen, auch ohne Startmeldung: \(running)")
+    tell("PostToolUse", tool: "Agent"); tell("Stop"); t += 3
+    check(s.sessions["s1"]!.reaction(t) == .delegiert, "nicht fertig, solange Agents arbeiten")
+    t += 10
+    check(s.sessions["s1"]!.reaction(t) == .delegiert && Words.long(s.sessions["s1"]!, .delegiert, now: t) == "lässt 2 Helfer arbeiten", "Agents im Hintergrund: Team statt fertig")
+    s.markSeen("s1"); t += 1000
+    check(s.sessions["s1"]!.reaction(t) == .delegiert, "schläft nicht, solange Agents arbeiten")
+    tell("SubagentStop", "a2"); tell("SubagentStop", "a3")
+    check(running == 0 && s.sessions["s1"]!.reaction(t) != .delegiert, "alle fertig")
+    // Workflow: Meldungen und Protokoll nennen dieselben Agents, gezählt wird jeder einmal
+    tell("SubagentStart", "w1"); tell("SubagentStart", "w2"); tell("SubagentStart", "x")
+    check(s.setAgents("s1", .init(started: ["w1", "w2", "w3"], running: ["w1", "w2", "w3"], open: true), vanished: []) && running == 4, "nicht doppelt: \(running)")
+    check(!s.setAgents("s1", .init(started: ["w1", "w2", "w3"], running: ["w1", "w2", "w3"], open: true), vanished: []), "nichts Neues")
+    check(s.setAgents("s1", .init(started: ["w1", "w2", "w3"], running: ["w3"], open: true), vanished: []) && running == 2, "das Protokoll weiß, wer fertig ist: \(running)")
+    _ = s.setAgents("s1", .init(started: ["w1", "w2", "w3"], running: [], open: true), vanished: ["x"])
+    check(running == 0 && s.sessions["s1"]!.reaction(t) == .delegiert, "zwischen zwei Schritten bleibt es beim Team")
+    _ = s.setAgents("s1", .init(), vanished: [])
+    check(running == 0 && !s.sessions["s1"]!.delegating, "Workflow zu Ende")
+    tell("SubagentStart", "k"); tell("Interrupt"); check(running == 0, "abgebrochen")
+    tell("SubagentStart", "k"); tell("SessionStart", nil, ["source": "resume"]); check(running == 0, "neu gestartet")
+
+    // Protokolle auf der Platte, so wie Claude Code sie schreibt
+    let fm = FileManager.default, root = Paths.base + "/agenten/", id = "11111111-2222-3333-4444-555555555555", base = root + "p/" + id
+    try? fm.removeItem(atPath: root)
+    let flow = base + "/subagents/workflows/wf_1", journal = flow + "/journal.jsonl", end = base + "/workflows/wf_1.json", now = Date()
+    for d in [flow, base + "/workflows/scripts"] { try! fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
+    fm.createFile(atPath: base + ".jsonl", contents: Data())
+    func date(_ path: String, _ seconds: Double, born: Bool = false) { try! fm.setAttributes([born ? .creationDate : .modificationDate: now.addingTimeInterval(seconds)], ofItemAtPath: path) }
+    func add(_ text: String, _ seconds: Double) {
+        if !fm.fileExists(atPath: journal) { fm.createFile(atPath: journal, contents: Data()) }
+        let f = FileHandle(forWritingAtPath: journal)!; _ = try! f.seekToEnd(); try! f.write(contentsOf: Data(text.utf8)); try! f.close(); date(journal, seconds)
+    }
+    func start(_ a: String) -> String { #"{"type":"started","key":"v2:1","agentId":"\#(a)","label":"L","phase":"P"}"# + "\n" }
+    func done(_ a: String, _ type: String = "result") -> String { #"{"type":"\#(type)","key":"v2:1","agentId":"\#(a)","result":"\"type\":\"started\""}"# + "\n" }
+    let log = WorkflowLog(root: root)
+    func look(_ transcript: String = "", _ later: Double = 0) -> WorkflowLog.Count { log.count(id, transcript: transcript, now: now.addingTimeInterval(later)) }
+    check(look() == .init(), "noch kein Workflow")
+    add(#"{"type":"launched"}"# + "\n" + (1...14).map { start("a\($0)") }.joined(), -60)
+    check(look().running.count == 14 && look().open, "14 aktiv: \(look().running.count)")
+    add(done("a1") + done("a2", "failed") + String(start("a15").prefix(30)), -50)
+    check(look().running.count == 12, "fertig und gescheitert zählt nicht mehr, halbe Zeile wartet: \(look().running.count)")
+    add(String(start("a15").dropFirst(30)), -49)
+    check(look(base + ".jsonl").running.count == 13 && look().started.count == 15, "halbe Zeile ergänzt")
+    fm.createFile(atPath: end, contents: Data("{}".utf8)); date(end, -48)
+    check(look() == .init() && WorkflowLog(root: root).count(id, transcript: "") == .init(), "abgebrochen: keiner mehr da, auch nach einem Neustart der App")
+    // Fortgesetzt: nur neue Agents zählen, nicht die 13 ohne Ende von vorhin
+    for i in 1...15 { let f = flow + "/agent-a\(i).jsonl"; fm.createFile(atPath: f, contents: Data()); date(f, -90, born: true); date(f, -49) }
+    add(start("b1") + start("b2"), -20)
+    fm.createFile(atPath: flow + "/agent-b1.jsonl", contents: Data())
+    check(look().running == ["b1", "b2"], "fortgesetzt: \(look().running)")
+    // Claude mitten im Workflow beendet: nach einer Viertelstunde ohne Lebenszeichen vorbei
+    date(flow + "/agent-b1.jsonl", 0)
+    check(look("", 14 * 60).running.count == 2 && !look("", 16 * 60).open, "verschwundener Workflow")
+    check(log.count(id, transcript: "/etc/passwd.jsonl") == .init() && log.count("../x", transcript: "") == .init() && log.count(id, transcript: root + "../fremd.jsonl") == .init(), "liest nur bei Claude Code")
+    fm.createFile(atPath: base + "/subagents/agent-lang.jsonl", contents: Data())
+    let old = now.addingTimeInterval(-3600)
+    check(log.vanished(["lang": old, "weg": old, "neu": now, "../../x": now], id, transcript: "") == ["weg", "../../x"], "verschwundene Agents")
+    try? fm.removeItem(atPath: root)
+}
+
+/// Das kleine Fenster: rennende Agents und Wochenlimit.
+func smallWindow(to dir: String) {
+    check((1...4).allSatisfy { Race.runners($0) == 1 } && (5...9).allSatisfy { Race.runners($0) == 2 } && (10...40).allSatisfy { Race.runners($0) == 3 } && Race.runners(0) == 1, "je Drittel einer mehr")
+
+    // Eine ganze Runde und der Übergang in die nächste: Rennen und Überholen statt Karussell
+    var crash = 0, hover = 0, outside = 0, busy = 0, leap = 0.0, back = 0.0, seen = Set<String>(), before: [(x: Double, up: Double, air: Bool)] = []
+    let dt = 0.01
+    for t in stride(from: 0.0, to: Race.cycle * 1.3, by: dt) {
+        let p = (0..<3).map { Race.spot($0, t) }, shelves = Race.shelves(t)
+        for i in 0..<3 {
+            for j in 0..<i where abs(p[i].x - p[j].x) < Race.width && abs(p[i].up - p[j].up) < Race.height { crash += 1 }
+            // Wer oben läuft, hat unter jedem Fuß eine Plattform
+            if !p[i].air, p[i].up == Race.upper, !shelves.contains(where: { $0.lowerBound <= p[i].x + 1.5 && $0.upperBound >= p[i].x + Race.width - 1.5 }) { hover += 1 }
+            if p[i].x < 0 || p[i].x + Race.width > Double(TrayView.size.width) || Race.floor - p[i].up - Race.height < 0 { outside += 1 }
+            for (n, slot) in Race.slots.enumerated() where !p[i].air && p[i].up == 0 && abs(p[i].x - slot) < 1 { seen.insert("\(i)-\(n)") }
+        }
+        if p.filter({ $0.up > 0 }).count > 1 { busy += 1 }
+        for (a, b) in zip(p, before) { leap = max(leap, abs(a.x - b.x), abs(a.up - b.up)); back = max(back, (b.x - a.x) / dt) }
+        before = p
+        for (a, b) in zip(shelves, shelves.dropFirst()) where b.lowerBound - a.upperBound < 4 { hover += 1 }
+    }
+    check(crash == 0 && hover == 0 && outside == 0, "Zusammenstöße \(crash), ohne Plattform \(hover), außerhalb \(outside)")
+    check(busy == 0 && leap < 1 && seen.count == 9, "nur einer springt (\(busy)), flüssig (\(leap)), Plätze gewechselt (\(seen.count) von 9)")
+    check(back < Race.speed / 2, "Überholte rennen weiter vorwärts und rutschen nicht zurück: \(back) von \(Race.speed) Punkten je Sekunde")
+    check(Set(Race.passes.map(\.length)).count == Race.passes.count, "kein fester Takt")
+
+    // Hereinlaufen, dazukommen, hinauslaufen
+    var race = Race(), now = 0.0
+    func run(_ n: Int, _ seconds: Double) { for _ in 0..<Int(seconds * 24) { now += 1 / 24; race.advance(to: now, runners: n, power: 0.5) } }
+    check(race.empty && race.position(0, 0).x < -Race.width, "am Anfang leer")
+    run(1, 1.5); check(race.place == [0, -1, -1], "einer: \(race.place)")
+    run(3, 1.5); check(race.place == [0, 0, 0], "drei: \(race.place)")
+    run(2, 0.4); check(race.place[2] > 0 && race.place[2] < 1 && race.place[0] == 0, "der Dritte läuft hinaus")
+    run(3, 0.5); check(race.place == [0, 0, 0], "und kommt zurück, ohne zu springen")
+    run(0, 1.5); check(race.empty, "alle fertig")
+    run(1, 0.2); check(race.place[0] < 0, "beim nächsten Mal wieder von links")
+    let clock = race.clock; now += 500; race.advance(to: now, runners: 1, power: 0); check(race.clock - clock < 0.3, "nach einer Pause kein Sprung")
+
+    // Bilder: jede Zahl von Rennern sieht anders aus, das Wochenlimit ist gut zu unterscheiden
+    func shot(_ name: String? = nil, _ f: (TrayView) -> Void) -> [UInt8] {
+        let v = TrayView(frame: NSRect(origin: .zero, size: TrayView.size)); v.frozen = 3.3; v.outfit = Outfit(look: .klassik); f(v)
+        let c = CGContext(data: nil, width: 108, height: 60, bitsPerComponent: 8, bytesPerRow: 432, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 108, height: 60))
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        v.draw(v.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        if let name { try? NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
+        return [UInt8](Data(bytes: c.data!, count: 432 * 60))
+    }
+    func bodies(_ d: [UInt8]) -> Int { stride(from: 0, to: d.count, by: 4).filter { d[$0] == 229 && d[$0 + 1] == 128 && d[$0 + 2] == 90 }.count }
+    let crowd = [3, 7, 14].map { n in bodies(shot("klein-agents-\(n)") { $0.inside = .race; $0.ultracode = true; $0.agents = n }) }
+    check(crowd[0] > 150 && crowd[1] > crowd[0] * 17 / 10 && crowd[2] > crowd[0] * 26 / 10, "ein, zwei, drei Tierchen: \(crowd)")
+    func colored(_ d: [UInt8]) -> Int {
+        var n = 0
+        for i in stride(from: 0, to: d.count, by: 4) { let sum: Int = Int(d[i]) + Int(d[i + 1]) + Int(d[i + 2]); if sum > 60 { n += 1 } }
+        return n
+    }
+    for a in WeekArt.allCases {
+        let shots = [0.0, 0.13, 0.55, 0.8, 0.93, 1].map { p in shot("klein-\(a.rawValue)-\(Int(p * 100))") { $0.inside = .week; $0.weekArt = a; $0.ultracode = true; $0.week = Week(part: p, gone: 0.24, until: "MO") } }
+        check(Set(shots).count == 6, "\(a.name): jeder Stand sieht anders aus")
+        check(shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55) } != shots[2], "\(a.name): Lila nur bei Ultracode")
+        check(shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55, old: true) } != shot { $0.inside = .week; $0.weekArt = a; $0.week = Week(part: 0.55) }, "\(a.name): alte Werte blass")
+        check(colored(shot { $0.inside = .week; $0.weekArt = a }) > 200, "\(a.name): auch ohne Wert etwas zu sehen")
+        // Zahl und Wort dürfen nicht am Rand abgeschnitten sein
+        if a != .pegel, a != .tage {
+            var edge = false
+            for d in shots { for y in 15..<60 where a != .herzen && d[y * 432 + 107 * 4] > 60 { edge = true } }
+            check(!edge, "\(a.name): nichts am rechten Rand abgeschnitten")
+        }
+    }
+    // Kaffeetasse und Energy-Dose werden im Lauf der Woche leerer; der Kaffee bleibt braun, der Energydrink lila
+    func drink(_ part: Double?, ultra: Bool, _ r: Int, _ g: Int, _ b: Int) -> Int {
+        let d = shot { $0.inside = .week; $0.weekArt = .kaffee; $0.ultracode = ultra; $0.week = Week(part: part) }
+        var n = 0
+        for i in stride(from: 0, to: d.count, by: 4) where abs(Int(d[i]) - r) < 3 && abs(Int(d[i + 1]) - g) < 3 && abs(Int(d[i + 2]) - b) < 3 { n += 1 }
+        return n
+    }
+    let stages = [0.0, 0.14, 0.3, 0.45, 0.6, 0.8, 1]
+    for (name, ultra, r, g, b) in [("Kaffee", false, 0x8E, 0x55, 0x30), ("Energy", true, 0x9A, 0x3B, 0xFF)] {
+        let left = stages.map { drink($0, ultra: ultra, r, g, b) }
+        check(zip(left, left.dropFirst()).allSatisfy { $0 > $1 } && left[0] > 600 && left.last! == 0, "\(name) wird immer weniger: \(left)")
+        check(drink(0.14, ultra: !ultra, r, g, b) == 0 && drink(nil, ultra: ultra, r, g, b) == 0, "\(name) nur im eigenen Zustand, ohne Wert leer")
+    }
+    let animal = shot { $0.setReaction(.liest) }
+    check(animal != shot { $0.inside = .week } && bodies(animal) == 0, "bei geschlossener Leiste das große Tierchen")
+}
+
+func connection(hook: String, strangerHook: String) {
+    let store = Store(), server = HookServer()
+    var last: Ask?, hungUp = 0
+    try! server.start { e, app, line in
+        let a = store.handle(e, app: app) { line.send($0) }
+        if let a { last = a; line.onHangUp = { hungUp += 1; store.hangUp(a.id) }; line.watch() }
+    }
+    func run(_ e: [String: Any], wait: Bool, env: [String: String]? = nil, _ program: String? = nil) -> (Process, Pipe) {
+        let p = Process(), i = Pipe(), o = Pipe()
+        p.executableURL = URL(fileURLWithPath: program ?? hook); p.arguments = wait ? ["--wait"] : []
+        if let env { p.environment = ProcessInfo.processInfo.environment.merging(env) { $1 } }
+        p.standardInput = i; p.standardOutput = o
+        try! p.run()
+        let d = try! JSONSerialization.data(withJSONObject: e)
+        DispatchQueue.global().async { i.fileHandleForWriting.write(d); try? i.fileHandleForWriting.close() }
+        return (p, o)
+    }
+    func spin(_ s: Double = 5, until ok: () -> Bool) { let end = Date() + s; while !ok(), Date() < end { RunLoop.main.run(until: Date() + 0.01) } }
+
+    let big = String(repeating: "ä", count: 1_500_000)
+    let t0 = Date()
+    let (p1, o1) = run(event("PreToolUse", tool: "Write", input: ["file_path": "/x/ü.txt", "content": big]), wait: false)
+    spin { !p1.isRunning }
+    check(!p1.isRunning && o1.fileHandleForReading.readDataToEndOfFile().isEmpty && store.sessions["s1"]?.file == "ü.txt", "große Statusmeldung (3 MB)")
+    print(String(format: "  Statusmeldung mit 3 MB: %.0f ms", Date().timeIntervalSince(t0) * 1000))
+    let t1 = Date()
+    let (p1b, _) = run(event("PreToolUse", tool: "Bash", input: ["command": "ls"]), wait: false)
+    spin { !p1b.isRunning }
+    print(String(format: "  normale Statusmeldung: %.0f ms", Date().timeIntervalSince(t1) * 1000))
+
+    let (p2, o2) = run(event("PermissionRequest", tool: "AskUserQuestion", input: ["questions": [q("Größe?", ["S", "M"])]]), wait: true)
+    spin { last != nil }
+    spin(0.5) { false }
+    check(p2.isRunning, "Hook wartet auf dich")
+    if let last { store.answer(last, choices: [[1]]) }
+    spin { !p2.isRunning }
+    let d = ((json(o2.fileHandleForReading.readDataToEndOfFile())?["hookSpecificOutput"] as? NSDictionary)?["decision"] as? NSDictionary)
+    check((d?["updatedInput"] as? NSDictionary)?["answers"] as? NSDictionary == ["Größe?": "M"], "Antwort kommt beim Hook an")
+    check(hungUp == 0, "kein falsches Auflegen")
+
+    let (p3, _) = run(event("PermissionRequest", tool: "Bash", input: ["command": "ls"]), wait: true)
+    spin { store.asks.count == 1 }
+    check(store.asks.count == 1, "zweite Anfrage")
+    p3.terminate()
+    spin { store.asks.isEmpty }
+    check(store.asks.isEmpty && hungUp == 1, "beendeter Hook räumt die Anfrage weg")
+
+    // App nicht da: Hook endet sofort und stumm
+    let (p4, o4) = run(event("PermissionRequest", tool: "Bash", input: ["command": "ls"]), wait: true, env: ["TIERCHEN_DIR": "/nonexistent"])
+    spin(2) { !p4.isRunning }
+    check(!p4.isRunning && p4.terminationStatus == 0 && o4.fileHandleForReading.readDataToEndOfFile().isEmpty, "ohne App passiert nichts")
+
+    // Dieses Testprogramm ist für `strangerHook` nicht die echte App: Er darf ihm nichts schicken und nichts glauben.
+    let (p5, o5) = run(event("PermissionRequest", "fremd", tool: "Bash", input: ["command": "ls"]), wait: true, strangerHook)
+    spin(2) { !p5.isRunning }
+    spin(0.2) { false }
+    check(!p5.isRunning && o5.fileHandleForReading.readDataToEndOfFile().isEmpty && store.sessions["fremd"] == nil, "fremde Gegenstelle wird ignoriert")
+
+    // Schutz: nur für den eigenen Benutzer, nur eine App
+    let fm = FileManager.default
+    func mode(_ p: String) -> Int { ((try? fm.attributesOfItem(atPath: p))?[.posixPermissions] as? Int ?? 0) }
+    check(mode(Paths.base) == 0o700, "Ordner 0700")
+    check(mode(Paths.base + "/hook.sock") & 0o077 == 0, "Socket nur für dich")
+    var second = false
+    do { try HookServer().start { _, _, _ in } } catch HookServer.Failure.alreadyRunning { second = true } catch {}
+    check(second, "zweite App startet nicht")
+}
+
+func images(to dir: String) {
+    func save(_ v: NSView, _ name: String) {
+        let k = 2
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * k, pixelsHigh: Int(v.bounds.height) * k, bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = v.bounds.size
+        NSGraphicsContext.saveGraphicsState()
+        let g = NSGraphicsContext(bitmapImageRep: rep)!
+        let c = g.cgContext
+        c.setFillColor(.black); c.fill(v.bounds)
+        c.translateBy(x: 0, y: v.bounds.height); c.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        v.draw(v.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+    }
+    // Jede Reaktion in jedem Stil: gezeichnet, unverwechselbar und (außer bei Standbildern) in Bewegung
+    func pixels(_ r: Reaction, _ l: Look, _ t: Double, ultra: Bool = false) -> Data {
+        let c = CGContext(data: nil, width: 108, height: 60, bitsPerComponent: 8, bytesPerRow: 432, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 1, y: -1)
+        Mascot.draw(c, bounds: CGRect(x: 0, y: 0, width: 108, height: 60), r, t: t, outfit: Outfit(look: l, ultra: ultra), backing: 1)
+        return Data(bytes: c.data!, count: 432 * 60)
+    }
+    let began = Date()
+    for l in Look.allCases {
+        var seen: [Data: Reaction] = [:]
+        for r in Reaction.allCases {
+            let frames = stride(from: 0.3, to: 6, by: 0.37).map { pixels(r, l, $0) }
+            check(Set(frames).count >= 4, "\(l.rawValue)/\(r.rawValue) bewegt sich kaum: \(Set(frames).count) Bilder")
+            if let other = seen[frames[2]] { check(false, "\(l.rawValue): \(r.rawValue) sieht aus wie \(other.rawValue)") }
+            seen[frames[2]] = r
+        }
+    }
+    print(String(format: "  %d Reaktionen × %d Stile, %.2f ms pro Bild", Reaction.allCases.count, Look.allCases.count, Date().timeIntervalSince(began) * 1000 / Double(Reaction.allCases.count * Look.allCases.count * 16)))
+    // Ultracode: jede Szene bekommt etwas Lilanes, nur die Signale und die Gitarren-Nummer bleiben, wie sie sind
+    let signals: Set<Reaction> = [.fertigKurz, .abgelehnt, .gestoppt, .limit, .rockt]
+    func count(_ d: Data, _ c: RGB) -> Int {
+        let want = [c.r, c.g, c.b].map { Int(($0 * 255).rounded()) }
+        return stride(from: 0, to: d.count, by: 4).filter { i in (0..<3).allSatisfy { abs(Int(d[i + $0]) - want[$0]) <= 1 } }.count
+    }
+    for l in Look.allCases {
+        var seen: [Data: Reaction] = [:]
+        for r in Reaction.allCases {
+            let times = Array(stride(from: 0.3, to: 9, by: 0.37))
+            let off = times.map { pixels(r, l, $0) }, on = times.map { pixels(r, l, $0, ultra: true) }
+            if l == .retro { check(zip(off, on).allSatisfy { $0 != $1 }, "retro/\(r.rawValue): Bildschirm wird nicht lila") }
+            else { check((off == on) == signals.contains(r), "\(l.rawValue)/\(r.rawValue): Ultracode-Akzent \(off == on ? "fehlt" : "unerwartet")") }
+            if let other = seen[on[2]] { check(false, "\(l.rawValue): \(r.rawValue) sieht bei Ultracode aus wie \(other.rawValue)") }
+            seen[on[2]] = r
+            // Das Tierchen selbst bleibt orange (in diesen drei Szenen haben auch Requisiten seine Farbe).
+            if l == .klassik, ![.denkt, .delegiert, .fragt].contains(r) {
+                let a = off.map { count($0, Ink.body.rgb) }.reduce(0, +), b = on.map { count($0, Ink.body.rgb) }.reduce(0, +)
+                check(Double(b) > Double(a) * 0.94, "\(r.rawValue): Tierchen verliert bei Ultracode seine Farbe \(a) → \(b)")
+            }
+        }
+    }
+    let coffee = pixels(.kaffee, .klassik, 0.3), purple = pixels(.kaffee, .klassik, 0.3, ultra: true)
+    check(count(coffee, Ink.wood.rgb) > 0 && count(coffee, Ink.ultra.rgb) == 0 && count(purple, Ink.wood.rgb) == 0 && count(purple, Ink.ultra.rgb) > count(coffee, Ink.wood.rgb), "Kaffee ist bei Ultracode lila")
+
+    // Die Welt dahinter: Text bleibt lesbar, Blitze nur im freien Bereich, und sie bewegt sich
+    func world(_ t: Double, _ l: Look, agents: Int = 0, fade: CGFloat = 0) -> Data {
+        let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(.black); c.fill(CGRect(x: 0, y: 0, width: 1232, height: 60))
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        UltraWorld.draw(c, CGRect(x: 0, y: 0, width: 616, height: 30), Weather(power: Weather.power(agents: agents), clock: t), look: l, home: 28, texts: [62...250, 356...616], fade: fade)
+        return Data(bytes: c.data!, count: 4928 * 60)
+    }
+    func light(_ d: Data, _ i: Int) -> Double {
+        func lin(_ v: UInt8) -> Double { let x = Double(v) / 255; return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2])
+    }
+    // Schriftfarben auf der Leiste, je mit ihrem Bereich (von x, bis x, von y, bis y in halben Punkten)
+    let inks: [(String, Double, StrideTo<Int>, StrideTo<Int>)] = [
+        ("Name des Chats", 0.51, stride(from: 126, to: 498, by: 2), stride(from: 4, to: 30, by: 2)), ("Status", 0.71, stride(from: 126, to: 498, by: 2), stride(from: 32, to: 54, by: 2)),
+        ("Namen der Anzeigen", 0.60, stride(from: 714, to: 1230, by: 2), stride(from: 6, to: 32, by: 2))]
+    for l in [Look.klassik, .weich] {
+        for agents in [0, 7, 14] {
+            var worst = 0.0, where_ = "", frames = Set<Data>(), flash = 0
+            let times = Array(stride(from: 100.05, to: 140, by: 0.65)), shots = times.map { world($0, l, agents: agents) }
+            for (name, ink, xs, ys) in inks {
+                var weak = 0, all = 0
+                for d in shots { for x in xs { for y in ys { all += 1; if (ink + 0.05) / (light(d, y * 4928 + x * 4) + 0.05) < 3.5 { weak += 1 } } } }
+                let part = Double(weak) / Double(all)
+                if part >= worst { worst = part; where_ = name }
+            }
+            for d in shots {
+                frames.insert(d)
+                if stride(from: 504, to: 708, by: 2).contains(where: { x in stride(from: 2, to: 30, by: 2).contains { light(d, $0 * 4928 + x * 4) > 0.3 } }) { flash += 1 }
+            }
+            check(worst < 0.03, "\(l.rawValue), \(agents) Agents: \(where_) schlecht lesbar (\(worst))")
+            check(frames.count > 50 && flash >= 3, "\(l.rawValue), \(agents) Agents: Welt bewegt sich, \(frames.count) Bilder, \(flash) mit Blitz")
+            print(String(format: "  %@ mit %d Agents: höchstens %.1f %% hinter Schrift mit wenig Kontrast (%@), Blitz auf %d von %d Bildern", l.rawValue, agents, 100 * worst, where_, flash, times.count))
+        }
+    }
+
+    // Mehr Agents: heller und unruhiger, ab 14 gleich
+    func glow(_ n: Int) -> Double { (0..<12).map { k in let d = world(200 + Double(k) * 3.1, .klassik, agents: n); return stride(from: 0, to: d.count, by: 64).reduce(0) { $0 + light(d, $1) } }.reduce(0, +) }
+    func unrest(_ n: Int) -> Int {
+        (0..<12).map { k in
+            let at = 200 + Double(k) * 3.1, a = world(at, .klassik, agents: n), b = world(at + 0.1 * Weather.speed(Weather.power(agents: n)), .klassik, agents: n)
+            return stride(from: 0, to: a.count, by: 4).filter { i in (0..<3).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 12 } }.count
+        }.reduce(0, +)
+    }
+    let steps = [0, 2, 4, 7, 10, 14], bright = steps.map(glow), moves = steps.map(unrest)
+    check(zip(bright, bright.dropFirst()).allSatisfy { $0 * 1.08 < $1 } && bright.last! > bright[0] * 4, "mit jedem Schritt heller: \(bright)")
+    check(zip(moves, moves.dropFirst()).allSatisfy { $0 < $1 } && moves.last! > moves[0] * 4, "mit jedem Schritt unruhiger: \(moves)")
+    check(world(5, .klassik, agents: 14) == world(5, .klassik, agents: 40), "ab 14 Agents ist Schluss")
+    print("  Helligkeit bei \(steps) Agents:", bright.map { String(format: "%.1f×", $0 / bright[0]) }.joined(separator: " "), "| Bewegung:", moves.map { String(format: "%.1f×", Double($0) / Double(moves[0])) }.joined(separator: " "))
+
+    // Die Stärke zieht fließend auf und beruhigt sich wieder; die Uhr springt nie
+    var sky = Weather(), now = 0.0, before = sky, jump = 0.0
+    func blow(_ n: Int, _ seconds: Double) { for _ in 0..<Int(seconds * 20) { now += 0.05; sky.advance(to: now, agents: n); jump = max(jump, sky.clock - before.clock); check(sky.clock >= before.clock, "Uhr läuft vorwärts"); before = sky } }
+    blow(0, 1); check(sky.power == 0 && sky.nextFrame(agents: 0) == nil, "Ruhe braucht keine eigenen Bilder")
+    blow(14, 1); check(sky.power > 0.4 && sky.power < 0.8, "zieht auf: \(sky.power)")
+    blow(14, 8); check(sky.power == 1, "voller Sturm")
+    blow(0, 1.5); check(sky.power > 0.3 && sky.power < 0.8, "beruhigt sich langsam: \(sky.power)")
+    blow(0, 20); check(sky.power == 0 && jump < 0.36, "wieder ruhig, ohne Sprünge")
+    now += 3600; sky.advance(to: now, agents: 0); check(sky.clock - before.clock < 0.6, "nach einer Pause kein Sprung")
+
+    // Beide Ränder laufen kurz in Schwarz aus, aber nur der Hintergrund
+    func column(_ d: Data, _ x: Int) -> Double { stride(from: 0, to: 60, by: 1).reduce(0) { $0 + light(d, $1 * 4928 + x * 4) } }
+    for n in [0, 14] {
+        let hard = world(9, .klassik, agents: n), soft = world(9, .klassik, agents: n, fade: 26)
+        check(column(hard, 0) > 0.05 && column(soft, 0) < 0.005 * column(hard, 0) + 0.02, "\(n) Agents: links außen schwarz, \(column(hard, 0)) → \(column(soft, 0))")
+        var changed = 0
+        for i in 0..<hard.count where (52..<1180).contains((i % 4928) / 4) && hard[i] != soft[i] { changed += 1 }
+        check(changed == 0, "\(n) Agents: zwischen den Rändern unverändert")
+        check(column(hard, 1231) > 0.05 && column(soft, 1231) < 0.005 * column(hard, 1231) + 0.02, "\(n) Agents: rechts außen schwarz, \(column(hard, 1231)) → \(column(soft, 1231))")
+    }
+
+    // Die Wiese: wächst mit dem Kontext bis zu dem Punkt, an dem zusammengefasst wird
+    check(Lawn.part(used: 367_000, size: 1_000_000, compact: 367_000) == 1 && Lawn.part(used: 100_000, size: 1_000_000, compact: 400_000) == 0.25 && Lawn.part(used: 250_000, size: 1_000_000, compact: nil) == 0.25, "voll beim Zusammenfassen, sonst am Ende")
+    check(Lawn.part(used: nil, size: 1_000_000, compact: 1) == 0 && Lawn.part(used: 5, size: nil, compact: nil) == 0 && Lawn.part(used: 9, size: 5, compact: nil) == 1, "unbekannt ist kahl, mehr als voll geht nicht")
+    let stages: [CGFloat] = [0, 0.05, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1]
+    let tall = stages.map { p in (0..<411).map { Double(Meadow.height($0, p).rounded()) }.reduce(0, +) / 411 }
+    check(zip(tall, tall.dropFirst()).allSatisfy { $1 - $0 > 0.25 } && tall.last! < 13, "jede Stufe sichtbar höher: \(tall)")
+    check((0..<411).allSatisfy { i in stride(from: CGFloat(0), to: 0.99, by: 0.03).allSatisfy { Meadow.height(i, $0) <= Meadow.height(i, $0 + 0.03) && Meadow.height(i, $0, back: true) <= Meadow.height(i, $0 + 0.03, back: true) } }, "kein Halm wird beim Wachsen kürzer")
+    func meadow(_ t: Double, _ l: Look, _ part: CGFloat, fade: CGFloat = 0) -> Data {
+        let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(.black); c.fill(CGRect(x: 0, y: 0, width: 1232, height: 60))
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        Meadow.draw(c, CGRect(x: 0, y: 0, width: 616, height: 30), Lawn(part: part, clock: t), look: l, texts: [62...250, 356...616], fade: fade)
+        return Data(bytes: c.data!, count: 4928 * 60)
+    }
+    for l in Look.allCases {
+        var worst = 99.0
+        for p in [0.3, 0.7, 1] as [CGFloat] { for t in [2.0, 9.5, 17] { let d = meadow(t, l, p); for (_, ink, xs, ys) in inks { for x in xs { for y in ys { worst = min(worst, (ink + 0.05) / (light(d, y * 4928 + x * 4) + 0.05)) } } } } }
+        check(worst > 4.5, "\(l.rawValue): Schrift vor der Wiese gut lesbar (\(worst))")
+        check(meadow(2, l, 1) != meadow(2.6, l, 1) && meadow(2, l, 0.5) == meadow(2, l, 0.5), "\(l.rawValue): der Wind weht, sonst bleibt alles gleich")
+    }
+    check((0..<60).allSatisfy { let d = meadow(3, .klassik, 1, fade: 26); return light(d, $0 * 4928) < 0.01 && light(d, $0 * 4928 + 1231 * 4) < 0.01 }, "Ränder der Wiese laufen in Schwarz aus")
+    var lawn = Lawn(), clock = 0.0
+    func grow(_ goal: CGFloat, _ seconds: Double) { for _ in 0..<Int(seconds * 15) { clock += 1 / 15; lawn.advance(to: clock, goal: goal) } }
+    check(Lawn(part: 0.4, clock: 0).nextFrame(goal: 0.4) == nil && lawn.nextFrame(goal: 0.4) != nil, "eigene Bilder nur beim Wachsen")
+    grow(0.8, 1); check(lawn.part > 0.2 && lawn.part < 0.6, "wächst fließend: \(lawn.part)")
+    grow(0.8, 12); check(lawn.part == 0.8, "ausgewachsen")
+    grow(0.05, 1); check(lawn.part < 0.25, "nach dem Zusammenfassen schnell kurz: \(lawn.part)")
+    grow(0.05, 8); check(lawn.part == 0.05 && lawn.nextFrame(goal: 0.05) == nil, "steht wieder still")
+
+    // Hinter Name, Status und Anzeigen ist die Wiese so hell wie im Freien; dort steht kein Buchstabe direkt an hellem Gras
+    func written(_ l: Look, _ part: CGFloat?, _ t: Double = 1.05, ask: Bool = false) -> Data {
+        let v = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30))
+        v.gauges = [Gauge(label: "Kontext", value: "268k / 1M", part: 0.268), Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29)]
+        v.now = { Date(timeIntervalSince1970: 1125) }
+        var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date(timeIntervalSince1970: 1000)); s.activity = .tool; s.tool = "Edit"; s.file = "Zz 1247 Datei.swift"; s.workStart = Date(timeIntervalSince1970: 1000)
+        v.outfit = Outfit(look: l); v.meadow = part; v.frozen = t
+        v.show(ask ? .ask(Ask(session: "s", agent: nil, tool: "Bash", input: ["command": "npm test"], created: Date(), reply: { _ in }), project: "Wetterstation") : .status(s, .aendert, project: "Wetterstation"))
+        v.frozen = t
+        let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 1232, height: 60))
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        v.draw(v.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        return Data(bytes: c.data!, count: 4928 * 60)
+    }
+    for l in Look.allCases {
+        for t in [1.05, 8, 15.5] {
+            let d = written(l, 1, t)
+            func ground(_ d: Data, _ xs: Range<Int>) -> Double { xs.reduce(0) { s, x in s + (58..<60).reduce(0) { $0 + light(d, $1 * 4928 + x * 4) } } / Double(xs.count) }
+            let free = ground(d, 560..<700)
+            check(ground(d, 730..<1170) > 0.75 * free, "\(l.rawValue): Wiese hinter den Anzeigen so hell wie daneben, \(ground(d, 730..<1170)) statt \(free)")
+            check(ground(d, 130..<420) > 0.75 * free, "\(l.rawValue): Wiese hinter Name und Status so hell wie daneben, \(ground(d, 130..<420)) statt \(free)")
+            check(ground(written(l, 1, t, ask: true), 200..<420) < 0.4 * free, "\(l.rawValue): bei Fragen bleibt es hinter dem Text dunkel")
+            for (name, xs, ys, least) in [("Anzeigen", 714..<1222, 6..<34, 800), ("Name", 122..<480, 4..<30, 500), ("Status", 122..<480, 34..<56, 500)] {
+                var letters = 0, touching = 0, near = Set<Int>(), stray = 0
+                for y in ys { for x in xs where { let i = y * 4928 + x * 4; return d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200 }() {
+                    letters += 1
+                    if name == "Status", y > 48 { for dy in -5...5 { for dx in -5...5 { near.insert((y + dy) * 1232 + x + dx) } } }
+                    if [(-1, 0), (1, 0), (0, -1), (0, 1)].contains(where: { let i = (y + $0.1) * 4928 + (x + $0.0) * 4; return Int(d[i + 1]) - Int(d[i]) > 40 && light(d, i) > 0.15 }) { touching += 1 }
+                } }
+                check(letters > least && touching * 100 < letters, "\(l.rawValue): \(name), \(touching) von \(letters) Schriftpunkten direkt am hellen Gras")
+                // Ganz unten steht überall Gras: Schwarz ist dort nur der Rand eines Buchstabens, keine Zacke
+                if name == "Status" {
+                    for y in 57..<60 { for x in 130..<420 where light(d, y * 4928 + x * 4) < 0.004 && !near.contains(y * 1232 + x) { stray += 1 } }
+                    check(stray == 0, "\(l.rawValue): \(stray) schwarze Punkte abseits der Buchstaben")
+                }
+            }
+        }
+    }
+
+    // Schrift, Balken und Tierchen bleiben gleich, egal wie viele Agents arbeiten
+    func shot(_ n: Int, _ r: Reaction = .delegiert) -> Data {
+        let v = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30))
+        v.gauges = [Gauge(label: "Kontext", value: "268k / 1M", part: 0.268), Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29, old: true)]
+        v.outfit = Outfit(look: .klassik); v.ultracode = true; v.agents = n; v.frozen = 1.05; v.show(.demo(r)); v.frozen = 1.05
+        let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(gray: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 1232, height: 60))
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        v.draw(v.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        return Data(bytes: c.data!, count: 4928 * 60)
+    }
+    // "ULTRACODE" beim Einschalten: Pixel-Stile bekommen eckige Buchstaben ohne weiche Kanten, die anderen behalten die glatte Schrift
+    check(Rock.word.allSatisfy { ch in Rock.letters[ch].map { $0.count == 7 && $0.allSatisfy { $0.count == 6 } } ?? false }, "jeder Buchstabe hat 6 × 7 Kästchen")
+    // Ecken oben links, oben rechts, unten links, unten rechts: Rundungen sind bei allen Buchstaben gleich abgestuft
+    let corners = Rock.letters.mapValues { g in String([g[0].first!, g[0].last!, g[6].first!, g[6].last!]) }
+    check(corners == ["U": "XX..", "O": "....", "C": "....", "D": "X.X.", "R": "X.XX", "A": "..XX", "L": "X.XX", "T": "XX..", "E": "XXXX"], "gleiche Ecken: \(corners)")
+    func lettering(_ l: Look, _ t: Double) -> (flat: Int, soft: Int) {
+        let v = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30)); v.outfit = Outfit(look: l); v.ultracode = true; v.show(.demo(.rockt)); v.frozen = t
+        let c = CGContext(data: nil, width: 1232, height: 60, bitsPerComponent: 8, bytesPerRow: 4928, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        v.draw(v.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        let d = [UInt8](Data(bytes: c.data!, count: 4928 * 60))
+        var flat = 0, soft = 0
+        for y in 0..<60 { for x in 440..<900 {
+            let i = y * 4928 + x * 4, ink: [Int] = [Int(d[i]), Int(d[i + 1]), Int(d[i + 2])]
+            guard ink[1] > 125 else { continue }        // heller als alles dahinter
+            let known: Bool = [[255, 255, 255], [226, 204, 255], [199, 155, 255]].contains { (k: [Int]) in zip(k, ink).allSatisfy { abs($0 - $1) < 4 } }
+            if known { flat += 1 } else { soft += 1 }
+        } }
+        return (flat, soft)
+    }
+    for t in [1.6, 2.3, 4.1, 4.75] {
+        for l in Look.allCases {
+            let n = lettering(l, t)
+            check(l.pixelated ? n.flat > 9000 && n.soft == 0 : n.soft > 300, "\(l.name) bei \(t) s: \(n.flat) harte und \(n.soft) weiche Punkte")
+        }
+    }
+    // Der Strich für Auto-Compact: nur wenn es an ist, an der richtigen Stelle, auch auf dem gefüllten Teil zu sehen
+    func marked(_ part: Double, _ mark: Double?) -> [Int] {
+        let v = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30)); v.gauges = [Gauge(label: "Kontext", value: "", part: part, mark: mark)]
+        v.outfit = Outfit(look: .klassik); v.frozen = 1.05; v.show(.demo(.liest)); v.frozen = 1.05
+        let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        v.cacheDisplay(in: v.bounds, to: rep)
+        let k = Double(rep.pixelsWide) / 616
+        return (340..<616).filter { x in let c = rep.colorAt(x: Int((Double(x) + 0.5) * k), y: Int(22.5 * k))!.usingColorSpace(.sRGB)!; return min(c.redComponent, c.greenComponent, c.blueComponent) > 0.85 }
+    }
+    let line = marked(0.1, 0.367), later = marked(0.1, 0.967)
+    check(marked(0.1, nil).isEmpty && marked(0.6, nil).isEmpty && (2...4).contains(line.count) && marked(0.6, 0.367) == line, "Strich im Balken: \(line), \(marked(0.6, 0.367))")
+    check(!line.isEmpty && !later.isEmpty && abs(Double(later[0] - line[0]) - 0.6 * 112) < 2.5, "Strich an der richtigen Stelle: \(line) \(later)")
+    let still = shot(0), wild = shot(14)
+    func same(_ what: String, _ xs: Range<Int>, _ ys: Range<Int>, least: Int, _ wanted: (Int, Int, Int) -> Bool) {
+        var n = 0, off = 0
+        for y in ys { for x in xs {
+            let i = y * 4928 + x * 4
+            guard wanted(Int(still[i]), Int(still[i + 1]), Int(still[i + 2])) else { continue }
+            n += 1; if (0..<3).contains(where: { abs(Int(still[i + $0]) - Int(wild[i + $0])) > 2 }) { off += 1 }
+        } }
+        check(n >= least && off == 0, "\(what) ändert sich mit den Agents: \(off) von \(n) Punkten")
+    }
+    same("Name", 124..<300, 0..<32, least: 100) { r, g, b in abs(r - 209) < 3 && abs(g - 173) < 3 && b > 252 }
+    same("Status", 124..<420, 30..<60, least: 80) { r, g, b in r == g && g == b && abs(r - 219) < 3 }
+    same("Balken", 700..<1232, 38..<52, least: 3000) { r, g, b in (r == g && g == b && abs(r - 61) < 2) || (abs(r - 176) < 3 && abs(g - 97) < 3 && b > 252) }
+    same("Werte", 700..<1232, 4..<32, least: 100) { r, g, b in r == g && g == b && (abs(r - 242) < 3 || abs(r - 115) < 2) }
+    same("Tierchen", 2..<110, 0..<60, least: 800) { r, g, b in abs(r - 221) < 2 && abs(g - 122) < 2 && abs(b - 87) < 2 }
+    same("Helfer am Rand", 2..<40, 30..<60, least: 60) { r, g, b in abs(r - 176) < 2 && abs(g - 97) < 2 && b > 253 }
+
+    for r in Reaction.allCases {
+        let w = (r.words.short as NSString).size(withAttributes: [.font: TrayView.font]).width
+        check(w <= 54, "Wort zu breit: \(r.words.short) \(w)")
+    }
+    var n = 0
+    for (l, r, big) in [(.klassik, .schreibt, false), (.pixel, .testet, false), (.weich, .fragt, false), (.block, .baut, false), (.neon, .musik, false), (.retro, .liest, false),
+                        (.pixel, .fertigKurz, true), (.weich, .schlaeft, true), (.retro, .darfIch, true), (.neon, .surft, true)] as [(Look, Reaction, Bool)] {
+        let v = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
+        v.frozen = 1.05; v.setReaction(r); v.big = big; v.others = n == 1 || n == 8 ? 2 : 0; v.outfit = Outfit(look: l, costume: n == 2 ? .santa : .none)
+        save(v, "klein-\(n)"); n += 1
+    }
+    let chooser = ChooserView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+    chooser.frozen = 3.7; chooser.chosen = .weich
+    save(chooser, "leiste-0-auswahl")
+    var picked: [Look] = []
+    chooser.onPick = { picked.append($0) }
+    for i in Look.allCases.indices { chooser.tap(chooser.rect(i).midX) }
+    check(picked == Look.allCases && chooser.rect(5).maxX <= chooser.bigRect.minX, "Auswahl trifft den richtigen Stil")
+    func bar(_ w: CGFloat, _ c: BarView.Content, _ name: String, _ prepare: (BarView) -> Void = { _ in }) {
+        let v = BarView(frame: NSRect(x: 0, y: 0, width: w, height: 30))
+        v.frozen = 1.05; v.outfit = Outfit(look: .weich); v.now = { Date(timeIntervalSince1970: 1125) }
+        v.show(c); prepare(v); save(v, name)
+    }
+    func ask(_ tool: String, _ input: [String: Any]) -> BarView.Content {
+        .ask(Ask(session: "s", agent: nil, tool: tool, input: input, created: Date(), reply: { _ in }), project: "Wetterstation")
+    }
+    var s = Session(id: "s", since: Date(timeIntervalSince1970: 1000), updated: Date())
+    s.activity = .tool; s.tool = "Edit"; s.file = "Einstellungen.swift"; s.workStart = Date(timeIntervalSince1970: 1000)
+    let gauges = [Gauge(label: "Kontext", value: "268k / 1M", part: 0.268), Gauge(label: "5 Std.", value: "29 % · bis 15:10", part: 0.29)]
+    bar(BarView.statusWidth, .status(s, .aendert, project: "Wetterstation"), "leiste-1-status") { $0.gauges = gauges; $0.outfit = Outfit(look: .klassik) }
+    bar(BarView.statusWidth, .status(s, .aendert, project: "Ein Chat mit einem wirklich sehr langen Titel ohne Ordner"), "leiste-1b-ultracode") { $0.ultracode = true; $0.outfit = Outfit(look: .klassik)
+        $0.gauges = [Gauge(label: "Kontext", value: "812k / 1M", part: 0.812), Gauge(label: "5 Std.", value: "96 % · bis 15:10", part: 0.96)] }
+    bar(BarView.statusWidth, .status(s, .aendert, project: "Wetterstation"), "leiste-1c-unbekannt") { $0.outfit = Outfit(look: .klassik); $0.gauges = [.context(used: nil, size: nil), .limit(nil, now: Date())] }
+    for (i, x) in [0.15, 0.5, 1.05, 2.3, 4.1, 5.7].enumerated() {
+        bar(BarView.statusWidth, .status(s, .rockt, project: "Wetterstation"), "leiste-rock-\(i)") { $0.gauges = gauges; $0.frozen = x; $0.outfit = Outfit(look: .klassik) }
+    }
+    for (i, r) in [Reaction.kaffee, .befehl, .delegiert, .schlaeft].enumerated() {
+        bar(BarView.statusWidth, .status(s, r, project: "Wetterstation"), "leiste-ultra-\(i)") { $0.gauges = gauges; $0.ultracode = true; $0.frozen = 6.6 + Double(i); $0.outfit = Outfit(look: .klassik) }
+    }
+    // Die Gitarren-Nummer sieht mit und ohne laufendes Ultracode gleich aus, erst am Ende blendet die Welt ein
+    func alpha(_ r: Reaction, _ t: Double) -> CGFloat { let v = BarView(frame: NSRect(x: 0, y: 0, width: 616, height: 30)); v.show(.demo(r)); v.frozen = t; return v.worldAlpha }
+    check(alpha(.rockt, 3) == 0 && alpha(.rockt, 5.65) > 0.3 && alpha(.rockt, 6) > 0.99 && alpha(.liest, 0) == 1, "Übergang von der Gitarre zur Welt")
+    bar(BarView.statusWidth, .status(s, .rockt, project: "Wetterstation"), "leiste-rock-6") { $0.gauges = gauges; $0.frozen = 1.6 }
+    let plain = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), asking = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+    plain.show(.status(s, .aendert, project: "P")); asking.show(ask("Bash", ["command": "ls"]))
+    check(!plain.zones.contains { $0.action == .close } && asking.zones.filter { $0.action == .close }.count == 1, "eigenes ✕ nur bei Fragen")
+    check(BarView.statusWidth <= 621, "passt neben den Control Strip")
+    // Name und Wert einer Anzeige berühren sich nie, auch nicht bei 100 % oder vollem Kontext
+    func gap(_ g: Gauge, _ k: Int) -> CGFloat {
+        BarView.gaugeWidths[k] - (g.label as NSString).size(withAttributes: [.font: BarView.gaugeFonts.label]).width - (g.value as NSString).size(withAttributes: [.font: BarView.gaugeFonts.value]).width
+    }
+    let late = Calendar.current.date(bySettingHour: 20, minute: 20, second: 0, of: Date())!
+    let limits = (0...100).map { p in gap(.limit(PlanLimit.Value(percent: Double(p), resets: late, at: late.addingTimeInterval(-60)), now: late.addingTimeInterval(-30)), 1) }
+    check(limits.min()! >= 4, "Limit: mindestens \(limits.min()!) Punkte Abstand")
+    let fills = [200_000, 1_000_000].flatMap { size in stride(from: 0, through: size, by: 1000).map { gap(.context(used: $0, size: size, compact: nil), 0) } }
+    check(fills.min()! >= 4, "Kontext: mindestens \(fills.min()!) Punkte Abstand")
+    // Auf das Tierchen getippt freut es sich, daneben öffnet sich der Chat
+    func hit(_ v: BarView, _ x: CGFloat) -> Action? { v.zones.first { $0.rect.insetBy(dx: -3, dy: -10).contains(CGPoint(x: x, y: 15)) }?.action }
+    check([2, 28, 54].allSatisfy { hit(plain, $0) == .pet } && [66, 200, 400, 610].allSatisfy { hit(plain, $0) == .open }, "Tierchen und Rest getrennt")
+    check(!asking.zones.contains { $0.action == .pet }, "bei Fragen kein Kitzeln")
+    var petted = 0, opened = 0
+    plain.onPet = { petted += 1 }; plain.onOpen = { opened += 1 }
+    plain.perform(.pet); check(petted == 1 && opened == 0, "Kitzeln öffnet keinen Chat")
+    for (i, p) in [CGFloat(0.12), 0.4, 0.7, 1].enumerated() { bar(BarView.statusWidth, .status(s, .aendert, project: "Wetterstation"), "leiste-wiese-\(i)") { $0.gauges = gauges; $0.meadow = p; $0.outfit = Outfit(look: .klassik) } }
+    bar(960, ask("Bash", ["command": "npm test"]), "leiste-wiese-frage") { $0.meadow = 0.8; $0.outfit = Outfit(look: .klassik) }
+    bar(960, ask("AskUserQuestion", ["questions": [q("Welche Datenbank soll das neue Projekt verwenden, wenn es offline funktionieren muss?", ["SQLite (Recommended)", "PostgreSQL", "Beides, je nach Umgebung umschaltbar"])]]), "leiste-2-frage")
+    bar(960, ask("AskUserQuestion", ["questions": [q("Welche Funktionen möchtest du aktivieren?", ["Dunkler Modus", "Benachrichtigungen bei neuen Einträgen", "Export", "Offline"], multi: true), q("B", ["x", "y"])]]), "leiste-3-mehrfach") { $0.perform(.pick(1)) }
+    bar(960, ask("Bash", ["command": "npm test"]), "leiste-4-erlauben") { $0.demoHold = 0.45 }
+    bar(960, ask("Bash", ["command": "git commit -am 'Einstellungen überarbeitet' && git push origin feature/neue-einstellungen && npm run build"]), "leiste-5-zwei-zeilen")
+    bar(960, ask("Bash", ["command": "npm run build"]), "leiste-5b-ultracode") { $0.ultracode = true; $0.outfit = Outfit(look: .klassik) }
+    bar(960, ask("Bash", ["command": "rm -rf ~/Documents/x\nfor f in *.txt; do echo $f; done; " + String(repeating: "echo lang; ", count: 20)]), "leiste-6-zu-lang")
+    bar(960, ask("Edit", ["file_path": "/Users/x/Projekte/Wetterstation/Sources/Einstellungen.swift"]), "leiste-7-datei")
+    bar(960, ask("ExitPlanMode", ["plan": "p"]), "leiste-8-plan")
+
+    // Einstellungsfenster: jede Überschrift hat alle Buchstaben, und die Seite passt in die Breite
+    for t in ["TIERCHEN", "EINSTELLUNGEN", "AUSSEHEN", "WELT", "NUTZUNGSLIMIT", "TOUCH BAR"] { check(t.allSatisfy { PixelText.glyphs[$0]?.count == 7 && Set(PixelText.glyphs[$0]!.map(\.count)).count == 1 }, "Pixelschrift \(t)") }
+    for (name, ultra) in [("einstellungen", false), ("einstellungen-ultracode", true)] {
+        let m = SettingsModel()
+        m.look = .klassik
+        let bar = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30)), small = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
+        bar.outfit = Outfit(look: .klassik, costume: .santa); bar.gauges = gauges; bar.ultracode = ultra; bar.meadow = 0.7; bar.show(.status(s, .aendert, project: "Wetterstation"))
+        small.outfit = bar.outfit; small.ultracode = ultra; small.inside = .week; small.week = Week(part: 0.19, gone: 0.22, until: "MO")
+        m.preview.bar.now = { Date(timeIntervalSince1970: 1125) }
+        m.preview.mirror(bar, small)
+        m.show(five: gauges[1], week: small.week, note: "Zuletzt um 16:54 · das nächste Mal gegen 16:59 · gerade alle 5 Minuten", busy: false, ultra: ultra)
+        let w = SettingsWindow.make(m, height: 1118)
+        w.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+        w.orderBack(nil)
+        RunLoop.main.run(until: Date() + 1)
+        let v = w.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+        // Ein Klick auf eine Kachel oder einen Schalter wird gespeichert und genau einmal gemeldet; das Abgleichen meldet nichts.
+        func click(_ x: CGFloat, _ top: CGFloat) {
+            for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                w.sendEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: v.bounds.height - top), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                RunLoop.main.run(until: Date() + 0.05)
+            }
+        }
+        var told = 0
+        m.onChange = { told += 1 }
+        click(299, 659)
+        check(m.pace == .zehn && Settings.limitPace == .zehn && told == 1, "Abstand anklicken")
+        click(178, 866); click(576, 244)
+        check(Settings.weekArt == .ring && Settings.look == .neon && told == 3, "Kacheln anklicken")
+        click(718, 978)
+        check(!Settings.expanded && told == 4, "Schalter anklicken")
+        click(200, 419)
+        check(m.world == .schwarz && Settings.world == .schwarz && told == 5, "Welt anklicken")
+        Settings.look = .klassik; Settings.limitPace = .aus; Settings.expanded = true; Settings.world = .wiese
+        m.sync()
+        check(m.look == .klassik && m.world == .wiese && m.pace == .aus && m.expanded && told == 5, "Änderungen von der Touch Bar kommen an")
+        UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
+        check(m.preview.bar.window == w && v.bounds.width == SettingsPage.width, "Vorschau sitzt im Fenster")
+        w.orderOut(nil)
+    }
+
+    // Tasten dürfen sich nicht überlappen und müssen in die Leiste passen
+    for n in 1...6 {
+        let v = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+        v.show(ask("AskUserQuestion", ["questions": [q("F?", (0..<n).map { "Option \($0)" }, multi: true)]]))
+        let r = v.zones.map(\.rect).sorted { $0.minX < $1.minX }
+        check(zip(r, r.dropFirst()).allSatisfy { $0.maxX <= $1.minX } && r.last!.maxX <= 960 && r.allSatisfy { $0.width >= 34 }, "Aufteilung mit \(n) Tasten")
+    }
+}
+
+@main struct Main {
+    static func main() {
+        _ = NSApplication.shared
+        logic()
+        values()
+        agents()
+        bigTest()
+        connection(hook: CommandLine.arguments[1], strangerHook: CommandLine.arguments[3])
+        images(to: CommandLine.arguments[2])
+        smallWindow(to: CommandLine.arguments[2])
+        print(failures == 0 ? "Alle \(count) Prüfungen bestanden" : "\(failures) von \(count) Prüfungen fehlgeschlagen")
+        exit(failures == 0 ? 0 : 1)
+    }
+}

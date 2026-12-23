@@ -1,0 +1,665 @@
+import Cocoa
+
+// Touchbar-Tierchen: zeigt auf der Touch Bar, was Claude gerade tut.
+// Diese App geht nicht ins Internet, liest keine Tastatureingaben und keine Zugangsdaten und braucht keine Sonderrechte.
+// Nur für das 5-Stunden-Limit und das Wochenlimit startet sie kurz Claude Codes eigenen Befehl /usage (abschaltbar in den Einstellungen).
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate {
+    private let trayID = NSTouchBarItem.Identifier("local.touchbar-tierchen.tray")
+    private let statusID = NSTouchBarItem.Identifier("local.touchbar-tierchen.status")
+    private let askID = NSTouchBarItem.Identifier("local.touchbar-tierchen.ask")
+    private let chooserID = NSTouchBarItem.Identifier("local.touchbar-tierchen.chooser")
+
+    private let store = Store()
+    private let desk = DeskStore()
+    private let server = HookServer()
+    private let limit = PlanLimit()
+
+    private let tray = TrayView(frame: NSRect(origin: .zero, size: TrayView.size))
+    private var trayItem: NSCustomTouchBarItem!
+    private let statusView = BarView(frame: NSRect(x: 0, y: 0, width: BarView.statusWidth, height: 30))
+    private let askView = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+    private let chooserView = ChooserView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+    private let statusBar = NSTouchBar(), askBar = NSTouchBar(), chooserBar = NSTouchBar()
+
+    private enum Open { case none, status, ask, chooser }
+    private var open = Open.none
+    private var openUntil = Date.distantPast    // so lange ist die Leiste offen, obwohl sie klein eingestellt ist
+    private var choosing = false
+    private var shownWatch: NSKeyValueObservation?
+    private var misses = 0
+    private var hidden: Set<UUID> = []  // mit ✕ weggeklappte Anfragen
+    private var shown: Session?         // die Sitzung, die das Tierchen gerade zeigt
+    private var shownKind = Reaction.hallo
+    private var shownAt = Date()
+    private var shownFromTool = false
+    private var tickled = Date.distantPast
+    private var rockUntil = Date.distantPast     // Ultracode wurde gerade eingeschaltet
+    private var ultra: [String: Bool]?           // letzter bekannter Stand je Chat
+    private var lastEvent = Date()
+    private let reading = DispatchQueue(label: "tierchen.kontext", qos: .utility)
+    private var readAt: [String: Date] = [:], countedAt: [String: Date] = [:], compactAt: [String: Date] = [:]
+    private let flows = WorkflowLog()            // nur auf `reading`
+    private var growth: Date?                    // Vorführung: Die Wiese wächst von kahl bis voll
+    private var storm: Date?                     // Vorführung: Ultracode-Welt mit immer mehr Agents
+    private var demo: Int?              // läuft gerade die Vorführung?
+    private var started = Date()
+    private var awake = false           // zu sehen, solange die Claude-App läuft
+    private var prompted: (id: String, at: Date)?   // hier hast du zuletzt etwas abgeschickt
+    private var pending: Timer?
+    private var tick: Timer?
+    private var tickCount = 0
+    private var menuItem: NSStatusItem!
+    private let page = SettingsWindow()
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        guard PrivateTouchBar.available else { fail("Diese macOS-Version stellt die nötige Touch-Bar-Schnittstelle nicht bereit.") }
+        do { try server.start { [weak self] in self?.receive($0, $1, $2) } }
+        catch HookServer.Failure.alreadyRunning { exit(0) }
+        catch { fail("Verbindung zu Claude nicht möglich: \(error)") }
+
+        setUpTouchBar()
+        setUpMenu()
+        setUpPage()
+        applyLook()
+        let events = NSWorkspace.shared.notificationCenter
+        events.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
+        events.addObserver(self, selector: #selector(otherAppInFront), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            events.addObserver(self, selector: #selector(appsChanged(_:)), name: n, object: nil)
+        }
+        desk.watch { [weak self] in if self?.awake == true { self?.refreshDesk() } }
+        if DeskStore.isRunning { wakeUp() }
+    }
+
+    // MARK: Zusammen mit der Claude-App
+
+    @objc private func appsChanged(_ n: Notification) {
+        guard (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == DeskStore.bundleID else { return }
+        if n.name == NSWorkspace.didLaunchApplicationNotification { wakeUp() } else if !DeskStore.isRunning { goToSleep() }
+    }
+
+    @objc private func otherAppInFront() { update() }
+
+    private func wakeUp() {
+        guard !awake else { return }
+        awake = true
+        started = Date()
+        lastEvent = started
+        menuItem.isVisible = true
+        PrivateTouchBar.addTrayItem(trayItem)
+        PrivateTouchBar.setPresence(trayID, true)
+        refreshDesk()
+        refreshLimit(olderThan: 60)
+        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.everyFiveSeconds() }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        tick = t
+        update()
+    }
+
+    /// Ohne die Claude-App ist nichts zu sehen, und die App tut nichts, bis Claude wieder startet.
+    @objc private func goToSleep() {
+        guard awake else { return }
+        awake = false
+        demo = nil
+        choosing = false
+        tick?.invalidate()
+        pending?.invalidate()
+        if open != .none { PrivateTouchBar.minimize(bar(open)) }
+        open = .none
+        PrivateTouchBar.setPresence(trayID, false)
+        PrivateTouchBar.removeTrayItem(trayItem)
+        menuItem.isVisible = false
+    }
+
+    private func fail(_ why: String) -> Never {
+        FileHandle.standardError.write(Data(("Touchbar-Tierchen: " + why + "\n").utf8))
+        exit(1)
+    }
+
+    #if TIERCHEN_LOG
+    /// Nur in der Testversion: schreibt mit, was gemeldet und was gezeigt wird.
+    static var crowd = ""
+    static func log(_ kind: String, _ what: String, _ more: String) {
+        print(String(format: "%.2f", Date().timeIntervalSince1970), kind, what, more, separator: "\t")
+        fflush(stdout)
+    }
+    #endif
+
+    // MARK: Meldungen von Claude
+
+    private func receive(_ event: [String: Any], _ app: String, _ line: HookServer.Line) {
+        let ask = store.handle(event, app: app) { line.send($0) }
+        if let ask {
+            line.onHangUp = { [weak self] in self?.store.hangUp(ask.id); self?.update() }
+            line.watch()
+        }
+        let sid = event["session_id"] as? String ?? ""
+        #if TIERCHEN_LOG
+        Self.log("MELDUNG", event["hook_event_name"] as? String ?? "?", [event["tool_name"], sid.prefix(8), event["tool_use_id"], (event["agent_id"] as? String)?.prefix(8), event["notification_type"], (event["prompt"] as? String).map { Classify.isNews($0) ? "neuigkeit" : "von dir" }, (event["background_tasks"] as? [[String: Any]]).map { $0.map { ($0["type"] as? String ?? "?") + ":" + (Classify.behind($0)?.rawValue ?? "-") }.joined(separator: ",") }].map { $0.map { "\($0)" } ?? "" }.joined(separator: "|"))
+        #endif
+        lastEvent = Date()
+        switch event["hook_event_name"] as? String {
+        case "UserPromptSubmit":
+            prompted = (sid, Date())
+            flash(sid, seconds: 4)
+            if Classify.asksForUltracode(event["prompt"] as? String ?? "") { rock() }
+        case "Stop", "StopFailure":
+            flash(sid, seconds: 6)
+            if Settings.asksAfterAnswer { refreshLimit(olderThan: LimitPace.shortest) }
+        default: break
+        }
+        if event["agent_id"] == nil { refreshContext(sid) }
+        countAgents(sid)
+        refreshCompact(sid)
+        desk.refresh { [weak self] in self?.update() }
+        update()
+    }
+
+    /// Liest neu, was die Claude-App gespeichert hat, und bemerkt, wenn du Ultracode einschaltest.
+    private func refreshDesk() {
+        desk.refresh(force: true) { [weak self] in
+            guard let self, self.awake else { return }
+            var now: [String: Bool] = [:]
+            for d in self.desk.sessions.values { now[d.localID] = d.ultracode }
+            if let before = self.ultra, now.contains(where: { $0.value && before[$0.key] != true }) { self.rock() }
+            self.ultra = (self.ultra ?? [:]).merging(now) { $1 }
+            self.update()
+        }
+    }
+
+    private func rock() {
+        rockUntil = Date().addingTimeInterval(Rock.length)
+        openUntil = max(openUntil, rockUntil)
+        update()
+    }
+
+    private func refreshContext(_ sid: String, last: Bool = false) {
+        guard let known = store.sessions[sid]?.transcript else { return }
+        // Höchstens alle 2 Sekunden; danach noch einmal, weil das Protokoll etwas verzögert geschrieben wird.
+        guard last || Date().timeIntervalSince(readAt[sid] ?? .distantPast) > 2 else { return }
+        readAt[sid] = Date()
+        reading.async { [weak self] in
+            let n = (known.isEmpty ? Transcript.find(sid) : known).flatMap { Transcript.contextTokens($0) }
+            DispatchQueue.main.async { if let n { self?.store.setContext(sid, n); self?.update() } }
+        }
+        if !last { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.refreshContext(sid, last: true) } }
+    }
+
+    /// Sieht in den Einstellungen nach, ab wann dieser Chat von selbst zusammengefasst wird; höchstens alle 15 Sekunden.
+    private func refreshCompact(_ sid: String) {
+        guard let s = store.sessions[sid], let size = s.contextSize, let d = desk.sessions[sid], Date().timeIntervalSince(compactAt[sid] ?? .distantPast) > 15 else { return }
+        compactAt[sid] = Date()
+        reading.async { [weak self] in
+            let point = AutoCompact.point(model: d.model, size: size, folder: s.cwd)
+            DispatchQueue.main.async {
+                guard let self, self.store.sessions[sid]?.compactAt != point else { return }
+                self.store.setCompact(sid, point)
+                self.update()
+            }
+        }
+    }
+
+    /// Sieht nach, wie viele Agents in diesem Chat arbeiten; höchstens einmal pro Sekunde.
+    private func countAgents(_ sid: String) {
+        guard let s = store.sessions[sid], Date().timeIntervalSince(countedAt[sid] ?? .distantPast) > 1 else { return }
+        countedAt[sid] = Date()
+        reading.async { [weak self] in
+            guard let self else { return }
+            let now = self.flows.count(sid, transcript: s.transcript), gone = self.flows.vanished(s.helpers, sid, transcript: s.transcript)
+            DispatchQueue.main.async { if self.store.setAgents(sid, now, vanished: gone) { self.update() } }
+        }
+    }
+
+    private func refreshLimit(olderThan age: Double, now: Bool = false) {
+        limit.refresh(olderThan: age, ask: Settings.limitPace != .aus, now: now) { [weak self] in self?.update(); self?.showPage() }
+        showPage()
+    }
+
+    /// So oft wird gerade nach dem Limit gefragt.
+    private var limitEvery: Double { Settings.limitPace.seconds(rate: limit.rate, working: Date().timeIntervalSince(lastEvent) < 600) }
+
+    private func flash(_ sid: String, seconds: Double) {
+        guard Settings.flashes, !Settings.expanded, demo == nil, store.focus(viewed: viewed, focused: focusDate)?.id == sid else { return }
+        openUntil = Date().addingTimeInterval(seconds)
+    }
+
+    private func focusDate(_ id: String) -> Date? { desk.sessions[id]?.focused }
+
+    /// Der Chat, den du gerade vor dir hast. nil, wenn ein anderes Programm vorn ist.
+    private var viewed: String? {
+        guard DeskStore.inFront else { return nil }
+        // Ein ganz neuer Chat steht erst nach ein, zwei Sekunden in den Daten der Claude-App.
+        if let p = prompted, desk.sessions[p.id] == nil, Date().timeIntervalSince(p.at) < 10 { return p.id }
+        guard let d = desk.focusedChat else { return nil }
+        return d.ids.first { store.sessions[$0] != nil } ?? d.ids.first ?? d.localID
+    }
+
+    /// Nimmt den Chat vor dir auf, auch wenn er sich noch nie gemeldet hat.
+    private func adoptViewed(_ id: String?) {
+        guard let id, let d = desk.sessions[id] else { return }
+        if d.localID != id { store.forget(d.localID) }
+        guard store.sessions[id] == nil else { return }
+        store.adopt(id, cwd: d.folder)
+        refreshContext(id, last: true)
+        countAgents(id)
+    }
+
+    // MARK: Anzeige
+
+    private func update() {
+        pending?.invalidate()
+        pending = nil
+        guard awake else { return }
+        let front = viewed
+        adoptViewed(front)
+        let next = store.focus(viewed: front, hidden: hidden, focused: focusDate)
+
+        let now = Date()
+        var kind = next?.reaction(now) ?? .bereit
+        if next == nil {
+            let last = max(started, store.lastGoodbye)
+            kind = now.timeIntervalSince(last) < 4 ? (store.lastGoodbye > started ? .tschuess : .hallo) : Leisure.reaction(since: last, now: now)
+        }
+        if now.timeIntervalSince(tickled) < 1.7 { kind = .gekitzelt }
+        if now < rockUntil, store.asks.isEmpty { kind = .rockt }
+
+        // Kurze Werkzeuge (oft nur Millisekunden) sollen nicht flackern: mindestens 1,3 s zeigen. Auch nach langen
+        // kurz stehen bleiben, denn oft folgt sofort das nächste.
+        var fromTool = next?.activity == .tool
+        var again = 5.0
+        if next?.id == shown?.id, shownFromTool, shownKind.group == .arbeit, next?.activity == .thinking, next?.moment(now) == nil {
+            let left = max(1.3 - now.timeIntervalSince(shownAt), 0.4 - now.timeIntervalSince(next?.since ?? now))
+            if left > 0 { kind = shownKind; again = left; fromTool = true }
+        }
+        if let n = next, n.activity == .thinking, n.kind == .tippt, kind != .tippt { again = min(again, max(0.05, 0.5 - now.timeIntervalSince(n.since))) }
+        if let start = next?.momentStart, start > now { again = min(again, start.timeIntervalSince(now)) }
+        if let end = next?.momentEnd, end > now { again = min(again, end.timeIntervalSince(now)) }
+        for d in [rockUntil, openUntil] where d > now { again = min(again, d.timeIntervalSince(now)) }
+        if storm != nil || growth != nil { again = min(again, 0.4) }
+        if kind == .gekitzelt { again = min(again, 1.7 - now.timeIntervalSince(tickled)) }
+        if [.hallo, .tschuess].contains(kind) { again = min(again, 1) }
+        if again < 5 {
+            let t = Timer(timeInterval: again + 0.02, repeats: false) { [weak self] _ in self?.update() }
+            RunLoop.main.add(t, forMode: .common)
+            pending = t
+        }
+
+        if kind != shownKind || next?.id != shown?.id { shownAt = now }
+        #if TIERCHEN_LOG
+        if kind != shownKind || next?.id != shown?.id { Self.log("ZEIGT", kind.rawValue, [next.map { String($0.id.prefix(8)) } ?? "-", next.map { Words.long($0, kind, now: now) } ?? kind.words.long, front == nil ? "Claude nicht vorn" : "vorn"].joined(separator: "|")) }
+        #endif
+        shown = next
+        shownKind = kind
+        shownFromTool = fromTool
+        settle()
+        guard demo == nil else { return }
+        let active = next.map { [.thinking, .tool, .waiting].contains($0.activity) } ?? false
+        #if TIERCHEN_LOG
+        let crowd = "\(next?.agentsRunning ?? 0)|\(next?.delegating ?? false)|\(next?.id.prefix(8) ?? "-")"
+        if crowd != Self.crowd { Self.crowd = crowd; Self.log("AGENTS", crowd, "") }
+        #endif
+        tray.count = max(1, next?.agentsRunning ?? 1)
+        tray.others = max(0, store.busyCount - (active ? 1 : 0))
+        tray.setReaction(kind)
+        updateBars(next, kind)
+    }
+
+    private func updateBars(_ s: Session?, _ kind: Reaction) {
+        hidden.formIntersection(store.asks.map(\.id))
+        if let ask = nextAsk {
+            askView.ultracode = desk.sessions[ask.session]?.ultracode ?? false
+            askView.agents = store.sessions[ask.session]?.agentsRunning ?? 0
+            askView.meadow = meadow(store.sessions[ask.session])
+            askView.show(.ask(ask, project: store.sessions[ask.session].map(desk.project) ?? "Claude"))
+        } else {
+            askView.show(.none)
+        }
+        let quiet = Session(id: "", since: Date(), updated: Date())
+        statusView.count = max(1, s?.agentsRunning ?? 1)
+        let shown = stormAgents
+        let growing = growingPart
+        statusView.ultracode = shown != nil || (growing == nil && s.map { desk.sessions[$0.id]?.ultracode ?? false } ?? false)
+        statusView.meadow = growing ?? meadow(s)
+        tray.meadow = statusView.meadow
+        statusView.agents = shown ?? s?.agentsRunning ?? 0
+        tray.ultracode = statusView.ultracode
+        tray.agents = statusView.agents
+        // Bei offener Leiste steht das Tierchen dort schon groß; das kleine Fenster zeigt dann etwas anderes.
+        let team = statusView.ultracode && (shown.map { $0 > 0 } ?? (s?.delegating ?? false))
+        tray.inside = open == .none || kind == .rockt ? .animal : team ? .race : .week
+        tray.week = Week(limit.value, now: Date())
+        statusView.gauges = [.context(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt), .limit(limit.value, now: Date(), every: limitEvery)]
+        statusView.show(.status(s ?? quiet, kind, project: s.map(desk.project) ?? "Claude"))
+        showPage()
+    }
+
+    /// Vorführung: 4 Sekunden Ruhe, dann in 14 Sekunden hoch auf 14 Agents, 6 Sekunden Sturm, danach beruhigt es sich.
+    private var stormAgents: Int? {
+        guard let t = storm.map({ Date().timeIntervalSince($0) }) else { return nil }
+        if t > 32 { storm = nil; return nil }
+        return t < 4 ? 0 : t < 18 ? Int(t - 3) : t < 24 ? 14 : 0
+    }
+
+    /// Was ohne Ultracode hinter dem Tierchen zu sehen ist.
+    private func meadow(_ s: Session?) -> CGFloat? {
+        (page.model.hoverWorld ?? Settings.world) == .wiese ? Lawn.part(used: s?.contextUsed, size: s?.contextSize, compact: s?.compactAt) : nil
+    }
+
+    /// Vorführung: in 14 Sekunden von kahl bis zur vollen Blüte, 5 Sekunden stehen lassen, dann wieder wie im Chat.
+    private var growingPart: CGFloat? {
+        guard let t = growth.map({ Date().timeIntervalSince($0) }) else { return nil }
+        if t > 20 { growth = nil; return nil }
+        return CGFloat(max(0, min(1, (t - 1) / 14)))
+    }
+
+    private func playGrowth() {
+        storm = nil
+        growth = Date()
+        openUntil = max(openUntil, Date().addingTimeInterval(20))
+        update()
+    }
+
+    @objc private func playStorm() {
+        growth = nil
+        storm = Date()
+        openUntil = max(openUntil, Date().addingTimeInterval(32))
+        update()
+    }
+
+    /// Aussehen auf alle Ansichten übertragen.
+    private func applyLook() {
+        var outfit = Settings.outfit
+        if let l = page.model.hoverLook { outfit.look = l }
+        for v in [tray, statusView, askView, chooserView] { v.outfit = outfit }
+        tray.big = Settings.big
+        tray.weekArt = page.model.hoverWeek ?? Settings.weekArt
+        chooserView.big = Settings.big
+        chooserView.chosen = Settings.look
+        setIcon()
+        showPage()
+    }
+
+    @objc private func openChooser() {
+        demo = nil
+        choosing = true
+        chooserView.setReaction(.bereit)
+        settle()
+    }
+
+    /// Führt alle Reaktionen nacheinander vor.
+    @objc private func startDemo() {
+        demo = 0
+        choosing = false
+        settle()
+        stepDemo()
+    }
+
+    private func stepDemo() {
+        guard let i = demo else { return }
+        guard i < Reaction.allCases.count, open == .status, store.asks.isEmpty else { stopDemo(); return }
+        let r = Reaction.allCases[i]
+        tray.count = 2; statusView.count = 2; tray.others = 0; tray.inside = .animal
+        tray.setReaction(r)
+        statusView.show(.demo(r))
+        showPage()
+        demo = i + 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in if self?.demo == i + 1 { self?.stepDemo() } }
+    }
+
+    private func stopDemo() {
+        guard demo != nil else { return }
+        demo = nil
+        update()
+    }
+
+    private var nextAsk: Ask? { store.asks.first { !hidden.contains($0.id) } }
+
+    /// Was gerade offen sein soll. Nur hier wird das entschieden.
+    private var wanted: Open {
+        if nextAsk != nil { return .ask }
+        if choosing { return .chooser }
+        return Settings.expanded || demo != nil || Date() < openUntil ? .status : .none
+    }
+
+    /// Öffnet, wechselt oder schließt die Leiste, falls nötig.
+    private func settle() {
+        let next = wanted
+        if next != open { present(next) }
+    }
+
+    private func bar(_ o: Open) -> NSTouchBar { o == .ask ? askBar : o == .chooser ? chooserBar : statusBar }
+
+    private func present(_ which: Open) {
+        if open != .none { PrivateTouchBar.minimize(bar(open)) }
+        open = which
+        misses = 0
+        askView.opened()
+        statusView.opened()
+        // Das kleine Tierchen bleibt immer angemeldet: macOS hängt die große Leiste daran auf und zeigt sie sonst nicht.
+        if which != .none {
+            PrivateTouchBar.setPresence(trayID, true)
+            PrivateTouchBar.present(bar(which), wide: which != .status, tray: trayID)
+        } else {
+            // Nach dem Zuklappen kann das Tierchen aus der Leiste verschwinden: neu anmelden.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.awake, self.open == .none else { return }
+                PrivateTouchBar.setPresence(self.trayID, true)
+            }
+        }
+    }
+
+    private func trayTapped() {
+        let before = open
+        hidden = []
+        if store.asks.isEmpty { tickled = Date() }
+        Settings.expanded = true
+        update()
+        // Auch wenn die Leiste eigentlich schon offen ist: Wer hier tippt, sieht sie wohl nicht.
+        if open == before, open != .none { present(open) }
+    }
+
+    /// Links neben der Statusleiste steht ein ✕ von macOS. Es würde die Leiste an dieser App vorbei schließen,
+    /// und sie käme nach ein paar Sekunden zurück. Darum bekommt der Knopf hier unsere Aktion.
+    private func adoptCloseBox() {
+        func button(in v: NSView) -> NSButton? { v as? NSButton ?? v.subviews.compactMap(button).first }
+        guard open == .status, let root = statusView.window?.contentView, let b = button(in: root) else { return }
+        b.target = self
+        b.action = #selector(makeSmall)
+    }
+
+    /// ✕ neben der großen Leiste: klein, bis du das Tierchen wieder antippst.
+    @objc private func makeSmall() {
+        if demo != nil { stopDemo(); return }
+        Settings.expanded = false
+        openUntil = .distantPast
+        rockUntil = .distantPast
+        update()
+    }
+
+    // MARK: Aufbau
+
+    private func setUpTouchBar() {
+        let wide = PrivateTouchBar.width - 44
+        for (v, w) in [(statusView, BarView.statusWidth), (askView, wide), (chooserView, wide)] as [(NSView, CGFloat)] {
+            v.widthAnchor.constraint(equalToConstant: w).isActive = true
+            v.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        }
+        tray.widthAnchor.constraint(equalToConstant: TrayView.size.width).isActive = true
+        tray.onTap = { [weak self] in self?.trayTapped() }
+        statusView.onOpen = { [weak self] in
+            guard let self else { return }
+            // Eine mit ✕ weggeklappte Frage kommt durch Antippen zurück, sonst öffnet sich der Chat.
+            if !self.hidden.isEmpty { self.hidden = []; self.update() } else { self.desk.open(self.shown) }
+        }
+        statusView.onPet = { [weak self] in
+            guard let self else { return }
+            if self.store.asks.isEmpty { self.tickled = Date() } else { self.hidden = [] }
+            self.update()
+        }
+        chooserView.onClose = { [weak self] in self?.choosing = false; self?.update() }
+        chooserView.onPick = { [weak self] l in Settings.look = l; self?.applyLook() }
+        chooserView.onBig = { [weak self] in Settings.big.toggle(); self?.applyLook() }
+        askView.onOpen = { [weak self] in
+            guard let self, let a = self.askView.ask else { return }
+            self.hidden.insert(a.id)
+            self.desk.open(self.store.sessions[a.session])
+            self.update()
+        }
+        askView.onClose = { [weak self] in
+            if let a = self?.askView.ask { self?.hidden.insert(a.id) }
+            self?.update()
+        }
+        askView.onAnswer = { [weak self] a, c in self?.store.answer(a, choices: c); self?.update() }
+        askView.onAllow = { [weak self] a in self?.store.allow(a); self?.update() }
+        askView.onDeny = { [weak self] a in self?.store.deny(a); self?.update() }
+
+        statusBar.delegate = self
+        statusBar.defaultItemIdentifiers = [statusID]
+        askBar.delegate = self
+        askBar.defaultItemIdentifiers = [askID]
+        chooserBar.delegate = self
+        chooserBar.defaultItemIdentifiers = [chooserID]
+
+        trayItem = NSCustomTouchBarItem(identifier: trayID)
+        trayItem.view = tray
+        shownWatch = statusBar.observe(\.isVisible) { [weak self] b, _ in
+            guard b.isVisible else { return }
+            self?.adoptCloseBox()
+            DispatchQueue.main.async { self?.adoptCloseBox() }
+        }
+        PrivateTouchBar.showCloseBox(true)
+    }
+
+    func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier id: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
+        let item = NSCustomTouchBarItem(identifier: id)
+        item.view = id == askID ? askView : id == chooserID ? chooserView : statusView
+        return item
+    }
+
+    @objc private func woke() {
+        guard awake else { return }
+        PrivateTouchBar.removeTrayItem(trayItem)
+        PrivateTouchBar.addTrayItem(trayItem)
+        PrivateTouchBar.setPresence(trayID, true)
+        if open != .none { present(open) }
+    }
+
+    private func everyFiveSeconds() {
+        tickCount += 1
+        if tickCount % 6 == 0 { PrivateTouchBar.setPresence(trayID, true) }
+        adoptCloseBox()
+        // Ist die große Leiste verschwunden, etwa durch eine andere App, kommt sie zurück.
+        if open != .none, !bar(open).isVisible {
+            misses += 1
+            if misses == 2 || misses % 12 == 0 { let n = misses; present(open); misses = n }
+        } else { misses = 0 }
+        // Nach dem Limit wird nur gefragt, wenn es auch zu sehen ist.
+        if open == .status || page.isOpen { refreshLimit(olderThan: limitEvery) }
+        for s in store.sessions.values where s.id == shown?.id || s.delegating { countAgents(s.id) }
+        if let shown { refreshCompact(shown.id) }
+        guard store.sessions.values.contains(where: { $0.activity != .idle }) else { update(); return }
+        store.tidy()
+        desk.refresh { [weak self] in
+            guard let self else { return }
+            // "Fertig" gilt als gesehen, wenn du den Chat danach geöffnet hast oder er ohnehin vor dir liegt.
+            let front = DeskStore.inFront ? self.desk.focusedChat?.localID : nil
+            for s in self.store.sessions.values where s.activity == .done || s.activity == .failed {
+                let openedLater = (self.focusDate(s.id) ?? .distantPast) > s.since
+                let inFront = front != nil && self.desk.sessions[s.id]?.localID == front && Date().timeIntervalSince(s.since) > 15
+                if openedLater || inFront { self.store.markSeen(s.id) }
+            }
+            self.update()
+        }
+        if open == .status { statusView.needsDisplay = true }
+    }
+
+    // MARK: Menü oben am Bildschirm
+
+    private func setUpMenu() {
+        menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        menuItem.button?.toolTip = "Touchbar-Tierchen"
+        let menu = NSMenu()
+        menu.delegate = self
+        menuItem.menu = menu
+        menuItem.isVisible = false
+    }
+
+    private func setIcon() {
+        let look = Settings.look
+        menuItem?.button?.image = NSImage(size: NSSize(width: 22, height: 18), flipped: true) { r in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            Mascot.draw(c, bounds: r, .bereit, t: 0, outfit: Outfit(look: look))
+            return true
+        }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let s = shown.map { desk.project($0) + ": " + Words.long($0, shownKind, now: Date()) } ?? "Keine Claude-Sitzung aktiv"
+        menu.addItem(withTitle: s, action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        func item(_ title: String, _ action: Selector, _ key: String = "") { menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self }
+        item("Einstellungen …", #selector(openPage), ",")
+        item("Tierchen neu anzeigen", #selector(woke))
+        menu.addItem(.separator())
+        item("Ausblenden, bis Claude neu startet", #selector(goToSleep))
+        menu.addItem(withTitle: "Ganz beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    // MARK: Einstellungsfenster
+
+    private func setUpPage() {
+        page.model.onChange = { [weak self] in
+            guard let self else { return }
+            if !Settings.expanded { self.openUntil = .distantPast }
+            self.applyLook()
+            self.update()
+            self.refreshLimit(olderThan: self.limitEvery)
+        }
+        page.model.onRefresh = { [weak self] in self?.refreshLimit(olderThan: 0, now: true) }
+        page.model.onShow = { [weak self] what in
+            switch what {
+            case .rock: self?.rock()
+            case .storm: self?.playStorm()
+            case .growth: self?.playGrowth()
+            case .all: self?.startDemo()
+            case .chooser: self?.openChooser()
+            }
+        }
+    }
+
+    @objc private func openPage() { page.open(); showPage() }
+    /// Wer die App im Finder noch einmal öffnet, sucht vermutlich die Einstellungen.
+    func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { openPage(); return false }
+
+    /// Bringt das Einstellungsfenster auf den Stand der Touch Bar.
+    private func showPage() {
+        guard page.isOpen else { return }
+        page.model.sync()
+        page.model.preview.mirror(statusView, tray)
+        page.model.show(five: .limit(limit.value, now: Date(), every: limitEvery), week: Week(limit.value, now: Date()), note: limitNote, busy: limit.busy, ultra: statusView.ultracode)
+    }
+
+    private var limitNote: String {
+        func clock(_ d: Date) -> String { let c = Calendar.current.dateComponents([.hour, .minute], from: d); return String(format: "%d:%02d", c.hour!, c.minute!) }
+        let pace = Settings.limitPace, last = limit.value.map { "Zuletzt um " + clock($0.at) } ?? "Noch kein Wert"
+        if pace == .aus { return last }
+        let next = max(Date(), limit.asked.addingTimeInterval(limit.wait(limitEvery)))
+        if limit.failures > 0 { return last + " · gerade keine Antwort, nächster Versuch gegen " + clock(next) }
+        return last + " · das nächste Mal gegen " + clock(next) + (pace == .dynamisch ? " · gerade alle \(Int((limitEvery / 60).rounded())) Minuten" : "")
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        if open != .none { PrivateTouchBar.minimize(bar(open)) }
+        PrivateTouchBar.setPresence(trayID, false)
+        PrivateTouchBar.removeTrayItem(trayItem)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

@@ -1,0 +1,23 @@
+name: Bug report
+description: The bar shows the wrong thing, or nothing at all
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did the Touch Bar show, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: step
+    attributes:
+      label: What was Claude doing?
+      description: The command or tool, if you know it. Please remove anything private.
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: MacBook Pro 13-inch 2020, macOS 15.5
+    validations:
+      required: true
