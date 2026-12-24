@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1 (24 December 2026)
+
+- The numbers that count down until the limit resets are drawn in the style of the pet, so with Classic they are made of blocks.
+- The limits are checked more often when you use them up quickly, down to every 30 seconds. You can also pick 30 seconds as a fixed interval.
+
 ## 1.5 (24 December 2026)
 
 - Four new backgrounds: winter, underwater, space and the city at night. Like the meadow, they fill up as the context does.

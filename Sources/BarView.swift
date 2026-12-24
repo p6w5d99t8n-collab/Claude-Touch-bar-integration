@@ -621,7 +621,7 @@ final class BarView: AnimatedView {
         let left = max(0, until.timeIntervalSince(now())), s = Int(left.rounded(.up))
         let clock = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
         let right = NSRect(x: bounds.width - 126, y: 0, width: 120, height: bounds.height), from = written[0].upperBound + 20
-        text(clock, right, .monospacedDigitSystemFont(ofSize: 24, weight: .bold), .white, align: .right, edge: onGrass)
+        if let c = NSGraphicsContext.current?.cgContext { Digits.draw(clock, c, right: right.maxX, middle: bounds.midY, look: outfit.look, ultra: ultracode, edge: onGrass) }
         let track = NSRect(x: from, y: 11, width: right.minX - from, height: 8)
         NSColor(white: 0.24, alpha: 1).setFill()
         NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4).fill()

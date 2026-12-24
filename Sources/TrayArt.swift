@@ -179,7 +179,7 @@ enum WeekArt: String, CaseIterable {
 
     // MARK: Pixelschrift
 
-    private static let big: [Character: [String]] = [
+    static let big: [Character: [String]] = [
         "0": [".XXX.", "XX.XX", "XX.XX", "XX.XX", "XX.XX", "XX.XX", ".XXX."], "1": [".XX.", "XXX.", ".XX.", ".XX.", ".XX.", ".XX.", "XXXX"],
         "2": ["XXXX.", "...XX", "...XX", ".XXX.", "XX...", "XX...", "XXXXX"], "3": ["XXXX.", "...XX", "...XX", ".XXX.", "...XX", "...XX", "XXXX."],
         "4": ["XX.XX", "XX.XX", "XX.XX", "XXXXX", "...XX", "...XX", "...XX"], "5": ["XXXXX", "XX...", "XX...", "XXXX.", "...XX", "...XX", "XXXX."],

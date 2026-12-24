@@ -173,14 +173,15 @@ struct Spanish: Texts {
     func name(_ p: LimitPace) -> String {
         switch p {
         case .dynamisch: return "DINÁMICO"
+        case .halbe: return "30 S"
         case .aus: return "NUNCA"
         default: return "\(p.minutes!) MIN"
         }
     }
     func info(_ p: LimitPace) -> String {
         switch p {
-        case .dynamisch: return "Se adapta a tu consumo: si gastas rápido, la app consulta más a menudo, hasta cada 2 minutos; si no, cada 5. Cuando Claude descansa, basta con cada 15."
-        case .zwei: return "Siempre cada 2 minutos. Es lo más preciso, pero gasta algo más de batería. Si el servidor bloquea las consultas, la app las hace con menos frecuencia."
+        case .dynamisch: return "Se adapta a tu consumo: si gastas rápido, la app consulta hasta cada 30 segundos; si no, cada 5 minutos. Cuando Claude descansa, basta con cada 15."
+        case .halbe: return "Cada 30 segundos mientras Claude trabaja. Es lo más preciso, pero gasta más batería. Si el servidor bloquea las consultas, la app las hace con menos frecuencia."
         case .aus: return "No consulta. Solo se ve lo último que guardó la propia app de Claude."
         default: return "Siempre cada \(p.minutes!) minutos, sin importar lo rápido que gastes el límite."
         }
@@ -212,7 +213,7 @@ struct Spanish: Texts {
     let letItGrow = "Ver cómo se llena", worldInfo = "Cada mundo se llena con el contexto. Con Ultracode siempre se ve el mundo morado; en modo plan, un plano."
     let fiveHoursLong = "5 horas", week = "Semana"
     let howOften = "¿Cada cuánto actualizar?", now = "AHORA", asking = "CONSULTANDO…"
-    let afterAnswer = "También después de cada respuesta", afterAnswerInfo = "Como máximo, una vez cada 2 minutos"
+    let afterAnswer = "También después de cada respuesta", afterAnswerInfo = "Como máximo, una vez cada 30 segundos"
     let weekPicture = "Gráfico del límite semanal"
     let alwaysBig = "Mostrar siempre la barra grande", alwaysBigInfo = "Con la ✕ de la izquierda se hace pequeña y con un toque vuelve a ser grande"
     let withoutWord = "Sin palabra debajo de la mascota, así es más grande"
@@ -223,7 +224,7 @@ struct Spanish: Texts {
     let neverAsked = "Aún sin datos"
     func retry(_ clock: String) -> String { " · sin respuesta por ahora, próximo intento: " + clock }
     func nextTime(_ clock: String) -> String { " · próxima: " + clock }
-    func currentPace(_ minutes: Int) -> String { " · ahora cada \(minutes) minutos" }
+    func currentPace(_ seconds: Double) -> String { let (n, short) = pace(seconds); return " · ahora cada \(n) \(short ? "segundos" : "minutos")" }
 
     let noSession = "Ninguna sesión de Claude activa", openSettings = "Ajustes…", showAgain = "Volver a mostrar la mascota"
     let hide = "Ocultar hasta que Claude se reinicie", quit = "Salir"

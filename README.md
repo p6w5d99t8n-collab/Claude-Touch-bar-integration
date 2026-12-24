@@ -20,7 +20,7 @@ Next to the pet is the name of the project or chat, then the current step and ho
 
 On the right are two gauges. The first one shows how full the context is, with a white mark at the point where Claude Code compacts the chat automatically. The second is your 5-hour limit and the time it resets. After the first hour an outline shows how far you will get if you keep going like this. If it won't last, the rest of the bar turns red.
 
-When the limit is used up, the pet goes to sleep and a clock counts down until it resets. Then there is confetti.
+When the limit is used up, the pet goes to sleep and a clock counts down until it resets, with numbers drawn in the same style as the pet. Then there is confetti.
 
 ![The limit will last, it won't last, it is used up, and it has reset](docs/images/limit.png)
 
@@ -111,7 +111,7 @@ Claude Code has hooks, which means it can run a program whenever something happe
 
 That part is guesswork. I had 300 real steps rated automatically and compared the ratings with what the app picked. 282 were right, but I had used half of those steps to fix mistakes. On the other half it was 134 out of 150. One thing it still gets wrong is ffmpeg, which often shows up as painting. The details are in [docs/accuracy.md](docs/accuracy.md).
 
-The size of the context is read from the end of the chat's transcript. The app takes the token counts from there, and the state of Claude's to-do list if the chat was already running when the app started. It keeps none of the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, every 2 to 15 minutes depending on how fast you are using them up. You can change that or switch it off. It also reads the last values the desktop app has saved.
+The size of the context is read from the end of the chat's transcript. The app takes the token counts from there, and the state of Claude's to-do list if the chat was already running when the app started. It keeps none of the text. To find the point where the chat gets compacted, it also looks at the settings files of Claude Code and one entry in `~/.claude.json`. For the limits it runs Claude Code's own `/usage` command in the background, anywhere from every 30 seconds to every 15 minutes, depending on how fast you are using them up. If the server refuses to answer, the app asks less often for an hour. You can change the interval or switch it off. It also reads the last values the desktop app has saved.
 
 The parts of the context are worked out from the length of what Claude Code notes in the transcript at the start of a chat. I compared one long chat with what the desktop app shows, and each part was within one percent. The parts of the limit are only an estimate. Anthropic publishes the total and nothing else, so the app weighs every answer in the transcripts by the list price of its model and splits the total accordingly. Whatever you use on your phone or on another computer is not in there. The bars for the days of the week are worked out the same way.
 
@@ -131,7 +131,7 @@ Only Claude Code reports what it's doing, so this works for the Code tab and not
 
 ## Development
 
-`scripts/test.sh` runs about 6,400 checks and saves the pictures it draws along the way in `build/images`. You don't need a Touch Bar for it. [CONTRIBUTING.md](CONTRIBUTING.md) lists what is in which file.
+`scripts/test.sh` runs about 6,500 checks and saves the pictures it draws along the way in `build/images`. You don't need a Touch Bar for it. [CONTRIBUTING.md](CONTRIBUTING.md) lists what is in which file.
 
 ## Credits
 

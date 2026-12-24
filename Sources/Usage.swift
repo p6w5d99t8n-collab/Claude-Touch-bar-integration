@@ -169,21 +169,24 @@ extension PlanLimit.Value {
     }
 }
 
-/// Wie oft nach dem Nutzungslimit gefragt wird. Kürzer als 2 Minuten gibt es nicht: Bei Abfragen alle 30 bis 60 Sekunden
-/// antwortet der Server laut https://claudeissues.com/issue/30930 irgendwann gar nicht mehr.
+/// Wie oft nach dem Nutzungslimit gefragt wird. Jede Abfrage kostet gut 3 Sekunden Rechenzeit, und bei sehr vielen lehnt der Server laut
+/// https://github.com/anthropics/claude-code/issues/30930 manchmal ab. Deshalb alle 30 Sekunden nur, wenn es sich lohnt.
 enum LimitPace: String, CaseIterable {
-    case dynamisch, zwei, fuenf, zehn, fuenfzehn, dreissig, aus
-    static let shortest = 120.0
+    case dynamisch, halbe, zwei, fuenf, zehn, fuenfzehn, dreissig, aus
+    static let shortest = 30.0
+    /// So oft höchstens, nachdem der Server abgelehnt hat.
+    static let careful = 120.0
 
     var minutes: Int? { [.zwei: 2, .fuenf: 5, .zehn: 10, .fuenfzehn: 15, .dreissig: 30][self] }
 
-    /// Sekunden bis zur nächsten Abfrage. `rate`: Prozentpunkte pro Minute; `working`: Claude hat in den letzten 10 Minuten etwas getan.
-    func seconds(rate: Double?, working: Bool) -> Double {
+    /// Sekunden bis zur nächsten Abfrage. `rate`: Prozentpunkte pro Minute; `working`: Claude hat in den letzten 10 Minuten etwas getan; `percent`: So voll ist es schon.
+    func seconds(rate: Double?, working: Bool, percent: Double = 0) -> Double {
         if let minutes { return Double(minutes) * 60 }
-        let calm = working ? 300.0 : 900
+        if self == .halbe { return working ? Self.shortest : 300 }
+        let close = percent >= 90, calm = !working ? 900.0 : close ? 120 : 300
         guard let rate, rate > 0 else { return calm }
-        // Etwa alle 2 Prozentpunkte einmal nachsehen.
-        return min(calm, max(Self.shortest, 120 / rate))
+        // Etwa bei jedem Prozentpunkt einmal nachsehen, kurz vor Schluss doppelt so oft.
+        return min(calm, max(Self.shortest, (close ? 30 : 60) / rate))
     }
 }
 
@@ -202,7 +205,8 @@ final class PlanLimit {
     /// So schnell steigt das 5-Stunden-Limit gerade, in Prozentpunkten pro Minute; nil = noch unbekannt.
     var rate: Double? { Self.rate(seen) }
     static func rate(_ seen: [Value]) -> Double? {
-        guard let new = seen.last, let old = seen.last(where: { new.at.timeIntervalSince($0.at) >= 90 }), new.percent >= old.percent else { return nil }
+        // Gemeldet werden nur ganze Prozent: Erst über ein paar Minuten ergibt das ein ruhiges Tempo.
+        guard let new = seen.last, let old = seen.last(where: { new.at.timeIntervalSince($0.at) >= 240 }) ?? seen.first(where: { new.at.timeIntervalSince($0.at) >= 90 }), new.percent >= old.percent else { return nil }
         return (new.percent - old.percent) / (new.at.timeIntervalSince(old.at) / 60)
     }
     /// So voll wäre das 5-Stunden-Limit am Ende des Fensters, 1 = ganz leer gebraucht; nil = noch nicht abzuschätzen.
@@ -217,8 +221,13 @@ final class PlanLimit {
     private let queue = DispatchQueue(label: "touchpet.limit", qos: .utility)
     private var trusted: (path: String, changed: Date)?     // nur auf `queue`
 
-    /// Nach Fehlern wird seltener gefragt.
-    func wait(_ age: Double) -> Double { failures == 0 ? age : max(age, min(3600, 300 * pow(2, Double(failures)))) }
+    private var refused = Date.distantPast
+    func wait(_ age: Double) -> Double { Self.wait(age, failures: failures, since: Date().timeIntervalSince(refused)) }
+    /// Nach Fehlern wird seltener gefragt, und auch danach bleibt es eine Stunde lang ruhiger, damit der Server nicht gleich wieder ablehnt.
+    static func wait(_ age: Double, failures: Int, since: Double) -> Double {
+        let age = since < 3600 ? max(age, LimitPace.careful) : age
+        return failures < 2 ? age : max(age, min(3600, 150 * pow(2, Double(failures))))
+    }
 
     /// Fragt nach, wenn die letzte Antwort älter als `age` Sekunden ist. `now`: Du hast selbst auf "Jetzt" gedrückt.
     func refresh(olderThan age: Double, ask: Bool, now: Bool = false, then done: @escaping () -> Void) {
@@ -230,6 +239,7 @@ final class PlanLimit {
             DispatchQueue.main.async {
                 self.busy = false
                 self.failures = !ask || fresh != nil ? 0 : self.failures + 1
+                if self.failures > 0 { self.refused = Date() }
                 for v in [saved, fresh] { if let v, v.at > self.value?.at ?? .distantPast { self.value = v.keepingWeek(of: self.value); self.seen.append(v) } }
                 self.seen.removeAll { Date().timeIntervalSince($0.at) > 50 * 60 }
                 done()

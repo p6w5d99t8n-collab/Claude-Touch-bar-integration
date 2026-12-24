@@ -173,14 +173,15 @@ struct German: Texts {
     func name(_ p: LimitPace) -> String {
         switch p {
         case .dynamisch: return "DYNAMISCH"
+        case .halbe: return "30 SEK"
         case .aus: return "AUS"
         default: return "\(p.minutes!) MIN"
         }
     }
     func info(_ p: LimitPace) -> String {
         switch p {
-        case .dynamisch: return "Richtet sich nach deinem Verbrauch: Geht das Limit schnell hoch, wird bis zu alle 2 Minuten nachgesehen, sonst alle 5. Macht Claude Pause, reichen 15."
-        case .zwei: return "Immer alle 2 Minuten. Am genauesten, braucht aber etwas mehr Akku. Blockt der Server mal, wird automatisch seltener gefragt."
+        case .dynamisch: return "Richtet sich nach deinem Verbrauch: Geht das Limit schnell hoch, wird bis zu alle 30 Sekunden nachgesehen, sonst alle 5 Minuten. Macht Claude Pause, reichen 15."
+        case .halbe: return "Alle 30 Sekunden, solange Claude arbeitet. Am genauesten, braucht aber mehr Akku. Blockt der Server mal, wird automatisch seltener gefragt."
         case .aus: return "Fragt nicht nach. Zu sehen ist nur, was die Claude-App selbst zuletzt gespeichert hat."
         default: return "Immer alle \(p.minutes!) Minuten, egal wie schnell du verbrauchst."
         }
@@ -212,7 +213,7 @@ struct German: Texts {
     let letItGrow = "Füllen lassen", worldInfo = "Jede Welt füllt sich mit dem Kontext. Bei Ultracode ist immer die lila Welt zu sehen, im Planmodus ein Bauplan."
     let fiveHoursLong = "5 Stunden", week = "Woche"
     let howOften = "Wie oft aktualisieren?", now = "JETZT", asking = "FRAGT …"
-    let afterAnswer = "Zusätzlich nach jeder Antwort", afterAnswerInfo = "Höchstens alle 2 Minuten"
+    let afterAnswer = "Zusätzlich nach jeder Antwort", afterAnswerInfo = "Höchstens alle 30 Sekunden"
     let weekPicture = "Grafik für das Wochenlimit"
     let alwaysBig = "Leiste immer groß anzeigen", alwaysBigInfo = "Mit dem ✕ links daneben wird sie klein, mit Antippen wieder groß"
     let withoutWord = "Kleiner Helfer ohne Wort, dafür größer"
@@ -223,7 +224,7 @@ struct German: Texts {
     let neverAsked = "Noch kein Wert"
     func retry(_ clock: String) -> String { " · gerade keine Antwort, nächster Versuch gegen " + clock }
     func nextTime(_ clock: String) -> String { " · das nächste Mal gegen " + clock }
-    func currentPace(_ minutes: Int) -> String { " · gerade alle \(minutes) Minuten" }
+    func currentPace(_ seconds: Double) -> String { let (n, short) = pace(seconds); return " · gerade alle \(n) \(short ? "Sekunden" : "Minuten")" }
 
     let noSession = "Keine Claude-Sitzung aktiv", openSettings = "Einstellungen …", showAgain = "Helfer neu anzeigen"
     let hide = "Ausblenden, bis Claude neu startet", quit = "Ganz beenden"

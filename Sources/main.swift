@@ -241,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     /// So oft wird gerade nach dem Limit gefragt.
-    private var limitEvery: Double { Settings.limitPace.seconds(rate: limit.rate, working: Date().timeIntervalSince(lastEvent) < 600) }
+    private var limitEvery: Double { Settings.limitPace.seconds(rate: limit.rate, working: Date().timeIntervalSince(lastEvent) < 600, percent: limit.value?.percent ?? 0) }
 
     /// Liest die Zahlen für die Aufschlüsselung, die gerade zu sehen ist. Der Kontext beim Antippen sofort, danach höchstens alle 4 Sekunden.
     /// Das Limit wird nur neu verteilt, wenn es eine neue Prozentzahl gibt, dann aber gleich.
@@ -888,7 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if pace == .aus { return last }
         let next = max(Date(), limit.asked.addingTimeInterval(limit.wait(limitEvery)))
         if limit.failures > 0 { return last + say.retry(say.clock(next)) }
-        return last + say.nextTime(say.clock(next)) + (pace == .dynamisch ? say.currentPace(Int((limitEvery / 60).rounded())) : "")
+        return last + say.nextTime(say.clock(next)) + (pace == .dynamisch ? say.currentPace(limit.wait(limitEvery)) : "")
     }
 
     func applicationWillTerminate(_ n: Notification) {

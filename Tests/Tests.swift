@@ -325,7 +325,14 @@ func values() {
     check(PlanLimit.rate([at(0, 96), at(5, 1)]) == nil, "nach dem Zurücksetzen kein negatives Tempo")
     let d = LimitPace.dynamisch
     check(d.seconds(rate: nil, working: true) == 300 && d.seconds(rate: nil, working: false) == 900 && d.seconds(rate: 0, working: false) == 900, "dynamisch: ruhig 5 und 15 Minuten")
-    check(d.seconds(rate: 0.5, working: true) == 240 && d.seconds(rate: 1, working: true) == 120 && d.seconds(rate: 9, working: true) == 120 && d.seconds(rate: 0.1, working: true) == 300, "dynamisch: je schneller, desto öfter, nie unter 2 Minuten")
+    check(d.seconds(rate: 0.5, working: true) == 120 && d.seconds(rate: 1, working: true) == 60 && d.seconds(rate: 9, working: true) == 30 && d.seconds(rate: 0.1, working: true) == 300, "dynamisch: je schneller, desto öfter, nie unter 30 Sekunden")
+    check(d.seconds(rate: 0.5, working: true, percent: 90) == 60 && d.seconds(rate: 0.5, working: true, percent: 89) == 120 && d.seconds(rate: 0, working: true, percent: 95) == 120 && d.seconds(rate: nil, working: false, percent: 95) == 900, "kurz vor Schluss doppelt so oft, aber nicht in der Pause")
+    check(LimitPace.halbe.seconds(rate: nil, working: true) == 30 && LimitPace.halbe.seconds(rate: 9, working: false) == 300, "30 Sekunden nur, solange Claude arbeitet")
+    check(PlanLimit.wait(30, failures: 0, since: 9999) == 30 && PlanLimit.wait(30, failures: 1, since: 0) == 120 && PlanLimit.wait(30, failures: 2, since: 0) == 600 && PlanLimit.wait(30, failures: 3, since: 0) == 1200 && PlanLimit.wait(30, failures: 60, since: 0) == 3600, "lehnt der Server ab, wird immer seltener gefragt")
+    check(PlanLimit.wait(30, failures: 0, since: 3000) == 120 && PlanLimit.wait(30, failures: 0, since: 3601) == 30 && PlanLimit.wait(900, failures: 1, since: 0) == 900, "danach noch eine Stunde lang vorsichtig, und nie öfter als eingestellt")
+    let slow = (0...40).map { at(Double($0) / 2, 10 + (Double($0) / 6).rounded(.down)) }      // alle 3 Minuten ein Punkt, alle 30 Sekunden gefragt
+    check((8...40).allSatisfy { [0.25, 0.5].contains(PlanLimit.rate(Array(slow[...$0]))) } && PlanLimit.rate([at(0, 10), at(0.5, 10), at(1, 11), at(2, 11)]) == 0.5, "bei dichten Abfragen zählt das Tempo über vier Minuten, am Anfang das, was da ist")
+    for l in Language.allCases { let t = l.texts; check(t.currentPace(30).contains("30 ") && t.currentPace(64).contains("60 ") && t.currentPace(90).contains(" 2 ") && t.currentPace(900).contains("15 ") && t.currentPace(30) != t.currentPace(1800), "\(l): Abstand in Sekunden oder Minuten") }
     check([LimitPace.zwei, .fuenf, .zehn, .fuenfzehn, .dreissig].map { $0.seconds(rate: 9, working: false) } == [120, 300, 600, 900, 1800] && LimitPace.allCases.allSatisfy { $0.seconds(rate: 99, working: true) >= LimitPace.shortest }, "feste Abstände bleiben fest")
     check(Gauge.limit(at(0, 5), now: now + 25 * 60).old && !Gauge.limit(at(0, 5), now: now + 25 * 60, every: 1800).old && Gauge.limit(at(0, 5), now: now + 36 * 60, every: 1800).old, "bei 30 Minuten Abstand gilt der Wert nicht vorher als alt")
     check(!PlanLimit.signedByAnthropic("/bin/ls") && !PlanLimit.signedByAnthropic("/gibt/es/nicht"), "fremde Programme werden nicht gestartet")
@@ -1371,6 +1378,25 @@ func chatsAndSteps(to dir: String) {
     check(rest.titles?.title == "Limit erreicht" && rest.titles?.rest == "macht Pause bis 22:00" && hit(rest, 30) == .pet && hit(rest, 100) == .show(.chats) && hit(rest, 400) == .show(.limit), "Pause: \(String(describing: rest.titles))")
     _ = photo(rest, "limit-leer"); rest.now = { reset.addingTimeInterval(-3 * 3600 - 65) }; rest.filled = 0.8; _ = photo(rest, "limit-leer-wiese"); rest.steps = steps("x>"); check(hit(rest, 60) != .show(.pet) && rest.nextFrame ?? 9 <= 1, "die Uhr läuft jede Sekunde")
     for part in [0.0, 0.1, 0.5, 0.97] { rest.now = { reset.addingTimeInterval(-100 - part) }; let next = rest.extraFrame!, after = part - next; check(next <= 1 && next >= 0.05 && (part == 0 || after < 0) && after > -1, "nächstes Bild gleich nach der vollen Sekunde: \(part) \(next)") }
+    // Die Ziffern sehen aus wie die Figur
+    func digits(_ s: String, _ l: Look, ultra: Bool = false, edge: Bool = false) -> [UInt8] {
+        let c = CGContext(data: nil, width: 260, height: 60, bitsPerComponent: 8, bytesPerRow: 1040, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.translateBy(x: 0, y: 60); c.scaleBy(x: 2, y: -2)
+        Digits.draw(s, c, right: 125, middle: 15, look: l, ultra: ultra, edge: edge); return [UInt8](Data(bytes: c.data!, count: 62_400))
+    }
+    func inked(_ d: [UInt8]) -> (from: Int, to: Int, top: Int, bottom: Int) { let on = stride(from: 0, to: d.count, by: 4).filter { d[$0 + 3] > 90 }.map { ($0 / 4 % 260, $0 / 1040) }; return (on.map(\.0).min()!, on.map(\.0).max()!, on.map(\.1).min()!, on.map(\.1).max()!) }
+    for l in Look.allCases {
+        let widest = "0123456789".map { Digits.width("\($0):\($0)\($0):\($0)\($0)", l) }
+        check(widest.allSatisfy { abs($0 - widest[0]) < 0.01 && $0 <= 118 } && Digits.width("59:59", l) < widest[0], "\(l): jede Ziffer ist gleich breit, und alles passt neben den Balken: \(widest[0])")
+        check(Set("0123456789".map { digits(String($0), l) }).count == 10, "\(l): zehn verschiedene Ziffern")
+        for s in ["5:00:00", "4:59:59", "11:11", "0:01"] { let i = inked(digits(s, l)); check(i.to <= 252 && i.from >= Int((125 - Digits.width(s, l)) * 2) - 2 && i.top >= 0 && i.bottom <= 59 && abs(i.top + i.bottom - 59) <= 5, "\(l): „\(s)“ steht in der Mitte und ragt nicht heraus: \(i)") }
+        check(digits("4:39:05", l, edge: true) != digits("4:39:05", l) || l == .retro, "\(l): dunkler Rand vor einer Welt")
+        check((digits("4:39:05", l, ultra: true) != digits("4:39:05", l)) == [.neon, .retro].contains(l), "\(l): bei Ultracode werden nur Leuchtfarben und Bildschirm lila")
+        rest.outfit = Outfit(look: l); rest.now = { reset.addingTimeInterval(-4 * 3600 - 2345) }; _ = photo(rest, "limit-leer-\(l)")
+    }
+    check(Set(Look.allCases.map { digits("4:39:05", $0) }).count == 6, "jede Figurart hat eigene Ziffern")
+    let flat = digits("4:39:05", .klassik); check(stride(from: 0, to: flat.count, by: 4).allSatisfy { let p = flat[$0..<$0 + 4]; return p.allSatisfy { $0 == 255 } || p.allSatisfy { $0 == 0 } }, "klassisch heißt: harte weiße Klötzchen, nichts Weiches")
+    let quick = CACurrentMediaTime(); for l in Look.allCases { for _ in 0..<20 { _ = digits("4:39:05", l, edge: true) } }; let each = (CACurrentMediaTime() - quick) / 120 * 1000; check(each < 5, "schnell gezeichnet: \(each) ms")
     let party = bar { $0.setReaction(.tanzt); $0.party = 0 }; check(party.titles?.title == "Es geht weiter!" && hit(party, 500) == .show(.chats), "es geht weiter"); _ = photo(party, "limit-frei")
     party.party = nil; check(party.titles?.title == "Wetterstation Balkon", "danach wie immer")
 }
@@ -1450,7 +1476,7 @@ func languages(to dir: String) {
         for r in Reaction.allCases { all += [t.words(r).short, t.words(r).long, t.behind(r)] + (t.working(r, on: "x").map { [$0] } ?? []) }
         all += Look.allCases.map(t.name) + World.allCases.map(t.name) + WeekArt.allCases.map(t.name) + LimitPace.allCases.flatMap { [t.name($0), t.info($0)] }
         all += [Permission.Kind.command, .webPage, .webSearch, .readFile, .changeFile, .tool].map(t.title)
-        return all + [t.agents(3), t.slow("x"), t.finished("x", after: "1 min"), t.asked("1:00"), t.retry("1:00"), t.nextTime("1:00"), t.currentPace(5), t.noConnection("x"), t.until("1:00"), t.until(day: "x"), t.pause("1:00"), t.doneAfter("1 min"), t.since(hours: 2), t.server(hours: 2)] + t.tourChats + Tour.Stop.allCases.flatMap { [t.tour($0).title, t.tour($0).text] }
+        return all + [t.agents(3), t.slow("x"), t.finished("x", after: "1 min"), t.asked("1:00"), t.retry("1:00"), t.nextTime("1:00"), t.currentPace(300), t.currentPace(30), t.noConnection("x"), t.until("1:00"), t.until(day: "x"), t.pause("1:00"), t.doneAfter("1 min"), t.since(hours: 2), t.server(hours: 2)] + t.tourChats + Tour.Stop.allCases.flatMap { [t.tour($0).title, t.tour($0).text] }
     }
     let german = Set(everything(German()))
     // Diese Wörter heißen wirklich gleich.
@@ -1542,7 +1568,7 @@ func languages(to dir: String) {
         check(row(LimitPace.allCases.map(t.name)) <= inner - 32 && row([t.likeTheMac] + Language.allCases.map { $0.name.uppercased() }) <= inner, "\(l): Tasten in den Einstellungen")
         for p in LimitPace.allCases { check(width(t.info(p), rest) <= (inner - 32) * 1.9, "\(l) \(p): Erklärung ist \(width(t.info(p), rest)) lang") }
         let mono = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        for s in [t.asked("20:28") + t.retry("20:28"), t.asked("20:28") + t.nextTime("20:28") + t.currentPace(15)] { check(width(s, mono) <= inner - 32, "\(l): „\(s)“ ist \(width(s, mono)) lang") }
+        for s in [t.asked("20:28") + t.retry("20:28"), t.asked("20:28") + t.nextTime("20:28") + t.currentPace(900), t.asked("20:28") + t.nextTime("20:28") + t.currentPace(30)] { check(width(s, mono) <= inner - 32, "\(l): „\(s)“ ist \(width(s, mono)) lang") }
         for a in WeekArt.allCases { check(width(t.name(a), .systemFont(ofSize: 11, weight: .bold)) <= 96, "\(l): \(t.name(a))") }
         for a in Look.allCases { check(width(t.name(a), .systemFont(ofSize: 11, weight: .bold)) <= 112, "\(l): \(t.name(a))") }
     }
@@ -1619,7 +1645,7 @@ func languages(to dir: String) {
             let v = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30)); v.outfit = Outfit(look: .klassik); v.frozen = 1.05; v.show(c); save(v, name)
         }
         m.preview.bar.now = b.now; m.preview.mirror(b, tray)
-        m.show(five: gauges[1], week: tray.week, note: t.asked(t.clock(16, 54)) + t.nextTime(t.clock(16, 59)) + t.currentPace(5), busy: false, ultra: false)
+        m.show(five: gauges[1], week: tray.week, note: t.asked(t.clock(16, 54)) + t.nextTime(t.clock(16, 59)) + t.currentPace(300), busy: false, ultra: false)
         let w = SettingsWindow.make(m, height: SettingsPage.height)
         w.setFrameOrigin(NSPoint(x: -5000, y: -5000)); w.orderBack(nil)
         RunLoop.main.run(until: Date() + 1)

@@ -179,14 +179,15 @@ struct English: Texts {
     func name(_ p: LimitPace) -> String {
         switch p {
         case .dynamisch: return "DYNAMIC"
+        case .halbe: return "30 SEC"
         case .aus: return "OFF"
         default: return "\(p.minutes!) MIN"
         }
     }
     func info(_ p: LimitPace) -> String {
         switch p {
-        case .dynamisch: return "Follows your usage: if it climbs fast, the app checks as often as every 2 minutes, otherwise every 5. When Claude takes a break, every 15 is enough."
-        case .zwei: return "Every 2 minutes. The most accurate, but uses a bit more battery. If the server blocks a request, the app automatically checks less often."
+        case .dynamisch: return "Follows your usage: if it climbs fast, the app checks as often as every 30 seconds, otherwise every 5 minutes. When Claude takes a break, every 15 is enough."
+        case .halbe: return "Every 30 seconds while Claude is working. The most accurate, but uses more battery. If the server blocks a request, the app automatically checks less often."
         case .aus: return "Doesn’t check. You only see what the Claude app itself last saved."
         default: return "Every \(p.minutes!) minutes, no matter how fast you use up your limit."
         }
@@ -218,7 +219,7 @@ struct English: Texts {
     let letItGrow = "Fill it up", worldInfo = "Every world fills up with the context. With Ultracode on you always see the purple world, in plan mode a blueprint."
     let fiveHoursLong = "5 hours", week = "Week"
     let howOften = "How often to check", now = "CHECK NOW", asking = "CHECKING…"
-    let afterAnswer = "Also check after every answer", afterAnswerInfo = "No more than once every 2 minutes"
+    let afterAnswer = "Also check after every answer", afterAnswerInfo = "No more than once every 30 seconds"
     let weekPicture = "Picture for the weekly limit"
     let alwaysBig = "Always show the large bar", alwaysBigInfo = "The ✕ to its left makes it small, and a tap makes it large again"
     let withoutWord = "No word under the small pet, so it can be bigger"
@@ -229,7 +230,7 @@ struct English: Texts {
     let neverAsked = "No value yet"
     func retry(_ clock: String) -> String { " · no answer right now, next try around " + clock }
     func nextTime(_ clock: String) -> String { " · next check around " + clock }
-    func currentPace(_ minutes: Int) -> String { " · currently every \(minutes) minutes" }
+    func currentPace(_ seconds: Double) -> String { let (n, short) = pace(seconds); return " · currently every \(n) \(short ? "seconds" : "minutes")" }
 
     let noSession = "No active Claude session", openSettings = "Settings…", showAgain = "Show the pet again"
     let hide = "Hide until Claude restarts", quit = "Quit"

@@ -173,7 +173,7 @@ protocol Texts {
     var neverAsked: String { get }
     func retry(_ clock: String) -> String
     func nextTime(_ clock: String) -> String
-    func currentPace(_ minutes: Int) -> String
+    func currentPace(_ seconds: Double) -> String
 
     // MARK: Menü und Fehler beim Start
     var noSession: String { get }
@@ -186,6 +186,8 @@ protocol Texts {
 }
 
 extension Texts {
+    /// Unter anderthalb Minuten in Sekunden, auf Zehner gerundet, sonst in Minuten.
+    func pace(_ seconds: Double) -> (Int, short: Bool) { seconds < 90 ? (Int((seconds / 10).rounded()) * 10, true) : (Int((seconds / 60).rounded()), false) }
     var outOf: String { " / " }
     var decimal: String { "," }
     var demoAgents: String { "AGENTS" }

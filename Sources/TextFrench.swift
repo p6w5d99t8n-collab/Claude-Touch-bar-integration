@@ -173,14 +173,15 @@ struct French: Texts {
     func name(_ p: LimitPace) -> String {
         switch p {
         case .dynamisch: return "DYNAMIQUE"
+        case .halbe: return "30 S"
         case .aus: return "JAMAIS"
         default: return "\(p.minutes!) MIN"
         }
     }
     func info(_ p: LimitPace) -> String {
         switch p {
-        case .dynamisch: return "S’adapte à ta consommation : si elle grimpe vite, l’app vérifie jusqu’à une fois toutes les 2 minutes, sinon toutes les 5. Quand Claude fait une pause, une fois toutes les 15 suffit."
-        case .zwei: return "Toujours toutes les 2 minutes. Le plus précis, mais consomme un peu plus de batterie. Si le serveur refuse de répondre, l’app demande moins souvent."
+        case .dynamisch: return "S’adapte à ta consommation : si elle grimpe vite, l’app vérifie jusqu’à toutes les 30 secondes, sinon toutes les 5 minutes. Quand Claude fait une pause, toutes les 15 suffisent."
+        case .halbe: return "Toutes les 30 secondes tant que Claude travaille. Le plus précis, mais consomme plus de batterie. Si le serveur refuse de répondre, l’app demande moins souvent."
         case .aus: return "N’interroge pas le serveur. Tu vois seulement la dernière valeur enregistrée par l’app Claude."
         default: return "Toujours toutes les \(p.minutes!) minutes, quelle que soit ta consommation."
         }
@@ -212,7 +213,7 @@ struct French: Texts {
     let letItGrow = "Voir le monde se remplir", worldInfo = "Chaque monde se remplit avec le contexte. Avec Ultracode, c’est toujours le monde violet ; en mode plan, un plan d’architecte."
     let fiveHoursLong = "5 heures", week = "Semaine"
     let howOften = "À quelle fréquence actualiser ?", now = "MAINTENANT", asking = "EN COURS…"
-    let afterAnswer = "Aussi après chaque réponse", afterAnswerInfo = "Au plus une fois toutes les 2 minutes"
+    let afterAnswer = "Aussi après chaque réponse", afterAnswerInfo = "Au plus une fois toutes les 30 secondes"
     let weekPicture = "Image pour la limite hebdomadaire"
     let alwaysBig = "Toujours afficher la grande barre", alwaysBigInfo = "Le ✕ à sa gauche la réduit ; un appui sur le compagnon l’agrandit à nouveau"
     let withoutWord = "Masquer le mot sous le compagnon, pour qu’il soit plus grand"
@@ -223,7 +224,7 @@ struct French: Texts {
     let neverAsked = "Pas encore de valeur"
     func retry(_ clock: String) -> String { " · pas de réponse pour l’instant, prochain essai vers " + clock }
     func nextTime(_ clock: String) -> String { " · prochaine vers " + clock }
-    func currentPace(_ minutes: Int) -> String { " · en ce moment toutes les \(minutes) minutes" }
+    func currentPace(_ seconds: Double) -> String { let (n, short) = pace(seconds); return " · en ce moment toutes les \(n) \(short ? "secondes" : "minutes")" }
 
     let noSession = "Aucune session Claude active", openSettings = "Options…", showAgain = "Réafficher le compagnon"
     let hide = "Masquer jusqu’au redémarrage de Claude", quit = "Quitter"

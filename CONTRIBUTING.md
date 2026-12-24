@@ -18,6 +18,7 @@ If you want to change something bigger, open an issue first so we can talk about
 | `Sources/Pen.swift`, `Mascot.swift` | the six drawing styles and all the scenes |
 | `Sources/BarView.swift` | the wide bar and the small window |
 | `Sources/Meadow.swift`, `Worlds.swift`, `Ultracode.swift` | the backgrounds |
+| `Sources/Digits.swift` | the numbers that count down until the limit resets |
 | `Sources/TrayArt.swift` | the racing agents and the pictures for the weekly limit |
 | `Sources/Usage.swift` | context and limits |
 | `Sources/Breakdown.swift` | what the context and the 5-hour limit are made of |
