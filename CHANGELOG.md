@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.3 (26 December 2026)
+
+- The forecast on the limit gauge survives a restart. The app only kept its measurements in memory, so after every start the outline was missing for at least 20 minutes. It now saves the last 50 minutes of them in its own folder.
+- The pet no longer claims that something is still running in the background when nothing is. This happened after every answer in chats that had published a page, because Claude Code keeps listening for changes to it. It also happened for up to two hours after you had stopped a background task yourself. Now you see "done" and the card with the results there too.
+- You can only tap an answer if you could read all of it. Before, long answers were cut off on the button, but Claude still got the full text. The buttons now take the width their text needs. If the question is too long to sit next to them, it is shown on its own first. If even that is not enough, you answer in Claude.
+- Before the app runs Claude Code to ask for the limits, it notices if the file was replaced, even if the new file carries the old date. It then checks Anthropic's signature again.
+
 ## 1.5.2 (26 December 2026)
 
 - The app now notices when a chat may use the full 1M context. That is the case when you continue a chat that is already past 400k tokens. The mark, the free space and the background all follow.

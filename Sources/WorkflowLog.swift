@@ -83,3 +83,33 @@ final class WorkflowLog {
         return j
     }
 }
+
+/// Beendest du eine Hintergrundaufgabe mit dem Knopf in Claude, meldet das kein Hook. Im Gesprächsprotokoll merkt Claude Code es aber sofort vor.
+/// Gelesen werden nur diese Vormerkungen und daraus nur Uhrzeit und Kennung der Aufgabe. Nur auf einer Queue benutzen.
+final class TaskNews {
+    private var offsets: [String: UInt64] = [:]
+    private static let most: UInt64 = 2 << 20
+    private static let mark = Data(#""queue-operation""#.utf8), news = Data("<task-notification>".utf8)
+    private static let clock: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+
+    /// Aufgaben, die seit `since` zu Ende gegangen sind. Liest nur, was seit dem letzten Mal dazugekommen ist.
+    func ended(_ transcript: String, since: Date, root: String = Transcript.root) -> Set<String> {
+        guard let path = Transcript.checked(transcript, root: root), let f = FileHandle(forReadingAtPath: path) else { return [] }
+        defer { try? f.close() }
+        guard let size = try? f.seekToEnd() else { return [] }
+        var from = offsets[path] ?? 0
+        if from > size { from = 0 }     // neu geschrieben
+        from = max(from, size > Self.most ? size - Self.most : 0)
+        guard (try? f.seek(toOffset: from)) != nil, let new = try? f.readToEnd(), let last = new.lastIndex(of: 10) else { return [] }
+        offsets[path] = from + UInt64(last - new.startIndex + 1)
+        var out: Set<String> = []
+        for line in new[...last].split(separator: 10) where line.range(of: Self.mark) != nil && line.range(of: Self.news) != nil {
+            guard let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], o["type"] as? String == "queue-operation", o["operation"] as? String == "enqueue",
+                  let text = o["content"] as? String, text.hasPrefix("<task-notification>"), let at = (o["timestamp"] as? String).flatMap(Self.clock.date), at > since.addingTimeInterval(-1),
+                  // Ohne Status ist es nur eine Zwischenmeldung.
+                  text.contains("<status>"), let r = text.range(of: #"<task-id>[A-Za-z0-9_-]+(?=</task-id>)"#, options: .regularExpression) else { continue }
+            out.insert(String(text[r].dropFirst("<task-id>".count)))
+        }
+        return out
+    }
+}

@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private let reading = DispatchQueue(label: "touchpet.kontext", qos: .utility)
     private var readAt: [String: Date] = [:], countedAt: [String: Date] = [:], compactAt: [String: Date] = [:]
     private let flows = WorkflowLog()            // nur auf `reading`
+    private let taskNews = TaskNews()            // nur auf `reading`
     private let contextLog = ContextLog(), spendingLog = SpendingLog()      // ebenso
     private var contextParts: [String: ContextParts] = [:]
     private var share: (id: String, at: Date, value: SpendingLog.Share)?
@@ -232,6 +233,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             guard let self else { return }
             let now = self.flows.count(sid, transcript: s.transcript), gone = self.flows.vanished(s.helpers, sid, transcript: s.transcript)
             DispatchQueue.main.async { if self.store.setAgents(sid, now, vanished: gone) { self.update() } }
+        }
+    }
+
+    /// Läuft wirklich noch, was nach der Antwort übrig war?
+    private func checkBehind() {
+        for s in store.sessions.values where [.idle, .done].contains(s.activity) && !s.transcript.isEmpty
+            && (s.leftover(Date()) != nil || store.servers.contains { $0.session == s.id && $0.port == nil }) {
+            let id = s.id, path = s.transcript, since = s.behindSince
+            reading.async { [weak self] in
+                guard let ended = self?.taskNews.ended(path, since: since), !ended.isEmpty else { return }
+                DispatchQueue.main.async { if self?.store.setEnded(id, ended) == true { self?.update() } }
+            }
         }
     }
 
@@ -796,6 +809,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if open == .status || page.isOpen { refreshLimit(olderThan: limitEvery) }
         for s in store.sessions.values where s.id == shown?.id || s.delegating { countAgents(s.id) }
         if let shown { refreshCompact(shown.id) }
+        checkBehind()
         guard store.sessions.values.contains(where: { $0.activity != .idle }) else { update(); return }
         store.tidy()
         desk.refresh { [weak self] in

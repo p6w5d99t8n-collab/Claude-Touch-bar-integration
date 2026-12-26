@@ -190,7 +190,7 @@ final class TrayView: AnimatedView {
     }
 }
 
-enum Action: Equatable { case close, open, pet, show(BarView.Page), chat(String), more, skip, pick(Int), submit, deny, allow }
+enum Action: Equatable { case close, open, pet, show(BarView.Page), chat(String), more, skip, read, pick(Int), submit, deny, allow }
 
 struct Zone {
     enum Style { case plain, option, selected, deny, allow, close, none }
@@ -262,6 +262,8 @@ final class BarView: AnimatedView {
     private(set) var zones: [Zone] = []
     private(set) var questionIndex = 0
     private(set) var choices: [Set<Int>] = []
+    /// Bei dieser Frage hast du den ganzen Text schon gesehen, obwohl er nicht neben die Antworten passt.
+    private var readQuestion = -1
     var now: () -> Date = { Date() }
 
     var onOpen: (() -> Void)?
@@ -337,6 +339,7 @@ final class BarView: AnimatedView {
         content = new
         questionIndex = 0
         choices = []
+        readQuestion = -1
         switch new {
         case .none: break
         case .status(_, let r, _), .demo(let r), .note(_, _, let r): setReaction(r)
@@ -759,22 +762,71 @@ final class BarView: AnimatedView {
                 right(&x, Self.denyWidth, .deny, say.deny, .deny)
                 textWidth = x - textFrom
             case .questions(let qs):
-                let q = qs[questionIndex]
-                right(&x, 66, .open, say.inClaude, .plain)
-                if q.multi { right(&x, 58, .submit, questionIndex + 1 < qs.count ? say.next : say.done, choices[questionIndex].isEmpty ? .plain : .allow) }
-                let n = CGFloat(q.options.count)
-                let bw = min(170, ((x - textX - 190) / n - 6).rounded(.down))
-                let from = x - n * (bw + 6) + 6
+                let q = qs[questionIndex], places = qs.indices.map { place(qs, $0) }
+                // Angetippt werden darf nur, was ganz zu lesen war. Das gilt für alle Fragen, sonst wären die ersten Antworten umsonst.
+                guard let (widths, beside) = places[questionIndex], !places.contains(where: { $0 == nil }) else {
+                    right(&x, Self.openWidth, .open, say.openInClaude, .allow)
+                    textWidth = x - textX - 4
+                    break
+                }
+                right(&x, Self.inClaudeWidth, .open, say.inClaude, .plain)
+                guard beside || readQuestion == questionIndex else {
+                    right(&x, Self.readWidth, .read, say.answer, .allow)
+                    textWidth = x - textX - 4
+                    break
+                }
+                if q.multi { right(&x, Self.submitWidth, .submit, questionIndex + 1 < qs.count ? say.next : say.done, choices[questionIndex].isEmpty ? .plain : .allow) }
+                var from = x - widths.reduce(0) { $0 + $1 + 6 } + 6
                 textWidth = from - textX - 10
                 for (i, o) in q.options.enumerated() {
-                    out.append(Zone(rect: CGRect(x: from + CGFloat(i) * (bw + 6), y: 0, width: bw, height: h), action: .pick(i),
-                                    label: (choices[questionIndex].contains(i) ? "✓ " : "") + Words.option(o),
-                                    style: choices[questionIndex].contains(i) ? .selected : .option))
+                    let chosen = choices[questionIndex].contains(i)
+                    out.append(Zone(rect: CGRect(x: from, y: 0, width: widths[i], height: h), action: .pick(i), label: (chosen ? "✓ " : "") + FullText.preview(Words.option(o)), style: chosen ? .selected : .option))
+                    from += widths[i] + 6
                 }
             }
         }
         return out
     }
+
+    private static let inClaudeWidth: CGFloat = 66, submitWidth: CGFloat = 58, readWidth: CGFloat = 92
+    private static let optionFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+
+    /// Mehrere Fragen sind nummeriert.
+    private static func title(_ qs: [Question], _ i: Int) -> String { (qs.count > 1 ? "\(i + 1)/\(qs.count)  " : "") + FullText.preview(qs[i].text) }
+
+    /// Wie breit die Antworten dieser Frage werden, damit jede ganz zu lesen ist, und ob die Frage daneben passt.
+    /// Passt sie nicht, steht sie erst allein da. nil = auch das reicht nicht, dann bleibt nur Claude.
+    private func place(_ qs: [Question], _ i: Int) -> (widths: [CGFloat], beside: Bool)? {
+        let q = qs[i], n = q.options.count, end = bounds.width - Self.inClaudeWidth - 6
+        guard ([q.text] + q.options).allSatisfy(FullText.previewsAll) else { return nil }
+        let labels = q.options.map { (q.multi ? "✓ " : "") + FullText.preview(Words.option($0)) }, title = Self.title(qs, i)
+        let room = end - (q.multi ? Self.submitWidth + 6 : 0) - textX
+        func left(_ widths: [CGFloat]) -> CGFloat { room - widths.reduce(0) { $0 + $1 + 6 } - 4 }
+        // So schmal darf jede Taste werden, ohne dass ein Wort zerrissen wird.
+        var least: [CGFloat] = []
+        for l in labels {
+            let word = l.split(separator: " ").map { Self.width(String($0), Self.optionFont) }.max() ?? 0
+            guard let w = stride(from: max(50, word + 12), through: room, by: 4).first(where: { Self.fits(l, $0 - 12) }) else { return nil }
+            least.append(w)
+        }
+        let usual = min(170, ((room - 190) / CGFloat(n) - 6).rounded(.down)), widest = least.max()!
+        // Am liebsten alle gleich breit, sonst jede nach ihrem Text.
+        let all = stride(from: usual, through: min(usual, widest), by: -4).filter { $0 >= widest }.map { Array(repeating: $0, count: n) }
+            + stride(from: CGFloat(24), through: 0, by: -4).map { more in least.map { $0 + more } }
+        if let w = all.first(where: { Self.fits(title, left($0)) }) { return (w, true) }
+        guard let w = all.first(where: { left($0) >= 120 }), Self.fits(title, end - Self.readWidth - 6 - textX - 4) else { return nil }
+        return (w, false)
+    }
+
+    /// Passt der Text ganz in zwei Zeilen?
+    private static func fits(_ s: String, _ width: CGFloat) -> Bool {
+        guard width > 4 else { return false }
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        return needed(NSAttributedString(string: s, attributes: [.font: optionFont, .paragraphStyle: para]), width) <= (lineHeight(optionFont) + 2) * 2
+    }
+    private static func needed(_ a: NSAttributedString, _ width: CGFloat) -> CGFloat { ceil(a.boundingRect(with: NSSize(width: width, height: 1000), options: [.usesLineFragmentOrigin]).height) }
+    private static func lineHeight(_ f: NSFont) -> CGFloat { ceil(f.ascender - f.descender + f.leading) }
 
     // MARK: Zeichnen
 
@@ -881,9 +933,7 @@ final class BarView: AnimatedView {
                     text(FullText.preview(p.text), NSRect(x: x, y: 0, width: textWidth, height: bounds.height), Self.mono, .white, lines: 2)
                 }
             case .questions(let qs):
-                let prefix = qs.count > 1 ? "\(questionIndex + 1)/\(qs.count)  " : ""
-                text(prefix + FullText.preview(qs[questionIndex].text), NSRect(x: textX, y: 0, width: textWidth, height: bounds.height),
-                     .systemFont(ofSize: 11, weight: .medium), .white, lines: 2)
+                text(Self.title(qs, questionIndex), NSRect(x: textX, y: 0, width: textWidth, height: bounds.height), Self.optionFont, .white, lines: 2)
             }
         }
     }
@@ -922,8 +972,7 @@ final class BarView: AnimatedView {
         para.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
         let a = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: para])
         let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-        let lh = ceil(font.ascender - font.descender + font.leading)
-        let need = lines == 1 ? lh : ceil(a.boundingRect(with: NSSize(width: r.width, height: 1000), options: [.usesLineFragmentOrigin]).height)
+        let lh = Self.lineHeight(font), need = lines == 1 ? lh : Self.needed(a, r.width)
         let h = min(need, (lh + 2) * CGFloat(lines))
         let place = NSRect(x: r.minX, y: r.midY - h / 2, width: r.width, height: h)
         if edge { drawRim(a, font, place, opts) }
@@ -1026,8 +1075,13 @@ final class BarView: AnimatedView {
             schedule()
         case .deny: if let ask { onDeny?(ask) }
         case .allow: break
+        case .read:
+            readQuestion = questionIndex
+            arm(0.3)
+            rebuild()
         case .pick(let i):
-            guard let ask, case .questions(let qs) = ask.kind else { return }
+            // Nur, was gerade als Taste dasteht, gilt als Antwort.
+            guard let ask, case .questions(let qs) = ask.kind, zones.contains(where: { $0.action == action }) else { return }
             if qs[questionIndex].multi {
                 choices[questionIndex].formSymmetricDifference([i])
                 rebuild()

@@ -219,14 +219,33 @@ enum LimitPace: String, CaseIterable {
 /// kein Chat, kein Protokoll, keine Anfrage an ein Modell. Diese App sieht dabei nie Zugangsdaten und geht nicht ins Internet.
 /// Suche nach dem Programm nach lamddassds/claude-code-touchbar (MIT, siehe LICENSES/).
 final class PlanLimit {
-    struct Value: Equatable { var percent: Double; var resets: Date?; var at: Date; var week: Double? = nil; var weekResets: Date? = nil }
+    struct Value: Equatable, Codable { var percent: Double; var resets: Date?; var at: Date; var week: Double? = nil; var weekResets: Date? = nil }
 
     /// Nur auf dem Hauptthread benutzen.
     private(set) var value: Value?
     private(set) var asked = Date.distantPast
     private(set) var failures = 0
     private(set) var busy = false
-    private var seen: [Value] = []
+    /// Die Messwerte der letzten 50 Minuten. Sie liegen auch in einer Datei: Sonst gäbe es nach jedem Neustart 20 Minuten lang keine Schätzung.
+    private(set) var seen: [Value]
+    private static let kept = 50 * 60.0
+    private let file: String
+
+    init(file: String = Paths.base + "/limit.json", now: Date = Date()) {
+        self.file = file
+        let old = FileManager.default.contents(atPath: file).flatMap { try? JSONDecoder().decode([Value].self, from: $0) } ?? []
+        seen = old.filter { (0...Self.kept).contains(now.timeIntervalSince($0.at)) && $0.percent >= 0 }.sorted { $0.at < $1.at }
+    }
+
+    func take(_ new: [Value], now: Date = Date()) {
+        var fresh = false
+        for v in new where v.at > value?.at ?? .distantPast {
+            value = v.keepingWeek(of: value)
+            if !seen.contains(where: { $0.at == v.at }) { seen.append(v); fresh = true }
+        }
+        seen.removeAll { now.timeIntervalSince($0.at) > Self.kept }
+        if fresh, let d = try? JSONEncoder().encode(seen) { try? d.write(to: URL(fileURLWithPath: file), options: .atomic) }
+    }
     /// So schnell steigt das 5-Stunden-Limit gerade, in Prozentpunkten pro Minute; nil = noch unbekannt.
     var rate: Double? { Self.rate(seen) }
     static func rate(_ seen: [Value]) -> Double? {
@@ -244,7 +263,7 @@ final class PlanLimit {
         return (v.percent + (v.percent - old.percent) / v.at.timeIntervalSince(old.at) * left) / 100
     }
     private let queue = DispatchQueue(label: "touchpet.limit", qos: .utility)
-    private var trusted: (path: String, changed: Date)?     // nur auf `queue`
+    private var trust = Trust()     // nur auf `queue`
 
     private var refused = Date.distantPast
     func wait(_ age: Double) -> Double { Self.wait(age, failures: failures, since: Date().timeIntervalSince(refused)) }
@@ -265,8 +284,7 @@ final class PlanLimit {
                 self.busy = false
                 self.failures = !ask || fresh != nil ? 0 : self.failures + 1
                 if self.failures > 0 { self.refused = Date() }
-                for v in [saved, fresh] { if let v, v.at > self.value?.at ?? .distantPast { self.value = v.keepingWeek(of: self.value); self.seen.append(v) } }
-                self.seen.removeAll { Date().timeIntervalSince($0.at) > 50 * 60 }
+                self.take([saved, fresh].compactMap { $0 })
                 done()
             }
         }
@@ -342,11 +360,34 @@ final class PlanLimit {
         all += [NSHomeDirectory() + "/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
         for path in all where fm.isExecutableFile(atPath: path) {
             let real = (path as NSString).resolvingSymlinksInPath
-            guard let changed = (try? fm.attributesOfItem(atPath: real))?[.modificationDate] as? Date else { continue }
-            if trusted?.path == real, trusted?.changed == changed { return real }
-            if Self.signedByAnthropic(real) { trusted = (real, changed); return real }
+            if trust.allows(real) { return real }
         }
         return nil
+    }
+
+    /// Die Unterschrift zu prüfen kostet mehrere Sekunden Rechenzeit. Deshalb gilt das Ergebnis, solange die Datei nachweislich dieselbe ist.
+    struct Trust {
+        /// Das Änderungsdatum allein genügt nicht, denn das kann jedes Programm zurückstellen. `changed` setzt nur das System,
+        /// bei jedem Schreiben, Umbenennen und Ersetzen.
+        struct Stamp: Equatable {
+            var path: String, device: dev_t, number: ino_t, size: off_t, changed: Int, nanoseconds: Int
+            init?(_ path: String) {
+                var s = stat()
+                guard stat(path, &s) == 0 else { return nil }
+                self.path = path; device = s.st_dev; number = s.st_ino; size = s.st_size
+                changed = s.st_ctimespec.tv_sec; nanoseconds = s.st_ctimespec.tv_nsec
+            }
+        }
+        private var known: Stamp?
+
+        mutating func allows(_ path: String, signed: (String) -> Bool = PlanLimit.signedByAnthropic) -> Bool {
+            guard let before = Stamp(path) else { return false }
+            if known == before { return true }
+            // Auch während der Prüfung darf sie niemand ausgetauscht haben.
+            guard signed(path), Stamp(path) == before else { return false }
+            known = before
+            return true
+        }
     }
 
     /// Nur ein unverändertes, von Anthropic signiertes Claude Code wird gestartet.

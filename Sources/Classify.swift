@@ -426,19 +426,26 @@ enum Classify {
         return parts(command).contains { $0.text.range(of: #"^(rg|grep|egrep|git grep|diff|git diff|cmp|test|\[|pgrep|pkill|which|type|find)\b"#, options: .regularExpression) != nil || $0.text.hasPrefix("[ ") }
     }
 
-    /// Was laut Claude Code nach der Antwort noch im Hintergrund läuft. nil für Dinge, die gar nicht fertig werden sollen, etwa ein Server.
+    /// Was laut Claude Code nach der Antwort noch im Hintergrund läuft. nil für Dinge, die gar nicht fertig werden sollen, etwa ein Server,
+    /// und für alles, was nicht zu deiner Aufgabe gehört.
     static func behind(_ task: [String: Any]) -> Reaction? {
         if ended(task) { return nil }
         switch task["type"] as? String ?? "" {
         case "shell":
             let c = task["command"] as? String ?? ""
-            if isServer(task) || c.range(of: #"\btail (-\S+ )*-[a-zA-Z]*[fF]|--watch\b"#, options: .regularExpression) != nil { return nil }
+            if isServer(task) || endless(c) { return nil }
             return command(c, about: task["description"] as? String ?? "")
         case "subagent", "workflow", "teammate", "cloud session": return .delegiert
-        case "monitor": return .geduldig
-        default: return .werkzeug
+        case "monitor":
+            // Ohne Befehl lauscht Claude Code nur dauerhaft, etwa ob sich eine veröffentlichte Seite ändert. Das schaltet es selbst ein, und es endet nie.
+            let c = task["command"] as? String ?? ""
+            return c.isEmpty || endless(c) ? nil : .geduldig
+        case "MCP task": return .werkzeug
+        // Eigene Nebenarbeiten von Claude Code kommen unter ihrem internen Namen, etwa das Aufräumen des Gedächtnisses.
+        default: return nil
         }
     }
+    private static func endless(_ command: String) -> Bool { command.range(of: #"\btail\b[^|;&]* -[a-zA-Z]*[fF]\b|--watch\b"#, options: .regularExpression) != nil }
 
     /// Ein Server, der gerade im Hintergrund läuft.
     static func isServer(_ task: [String: Any]) -> Bool {

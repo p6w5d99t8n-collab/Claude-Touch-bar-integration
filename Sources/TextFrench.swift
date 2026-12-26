@@ -108,7 +108,7 @@ struct French: Texts {
     func slow(_ what: String) -> String { what + ", ça dure" }
     func finished(_ what: String, after duration: String) -> String { what + " · en " + duration }
 
-    let openInClaude = "Ouvrir dans Claude", inClaude = "Ouvrir", allow = "Maintenir pour autoriser", deny = "Refuser", next = "Suivant", done = "Valider"
+    let openInClaude = "Ouvrir dans Claude", inClaude = "Ouvrir", allow = "Maintenir pour autoriser", deny = "Refuser", answer = "Répondre", next = "Suivant", done = "Valider"
     let hasPlan = "Claude a un plan pour toi", hasQuestion = "Claude a une question pour toi"
     func title(_ k: Permission.Kind) -> String {
         switch k {

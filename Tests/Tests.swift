@@ -359,6 +359,20 @@ func values() {
     check([LimitPace.zwei, .fuenf, .zehn, .fuenfzehn, .dreissig].map { $0.seconds(rate: 9, working: false) } == [120, 300, 600, 900, 1800] && LimitPace.allCases.allSatisfy { $0.seconds(rate: 99, working: true) >= LimitPace.shortest }, "feste Abstände bleiben fest")
     check(Gauge.limit(at(0, 5), now: now + 25 * 60).old && !Gauge.limit(at(0, 5), now: now + 25 * 60, every: 1800).old && Gauge.limit(at(0, 5), now: now + 36 * 60, every: 1800).old, "bei 30 Minuten Abstand gilt der Wert nicht vorher als alt")
     check(!PlanLimit.signedByAnthropic("/bin/ls") && !PlanLimit.signedByAnthropic("/gibt/es/nicht"), "fremde Programme werden nicht gestartet")
+    // Geprüft wird einmal und dann erst wieder, wenn die Datei nicht mehr dieselbe ist, auch mit zurückgestelltem Datum
+    var trust = PlanLimit.Trust(), asked = 0, answer = true
+    let program = dir + "/programm", old = Date(timeIntervalSince1970: 1_700_000_000)
+    func put(_ text: String, _ path: String) { try! Data(text.utf8).write(to: URL(fileURLWithPath: path)); try! fm.setAttributes([.modificationDate: old], ofItemAtPath: path) }
+    func allowed() -> Bool { trust.allows(program) { _ in asked += 1; return answer } }
+    check(!allowed() && asked == 0, "was es nicht gibt, wird nicht gestartet")
+    put("echt", program); check(allowed() && allowed() && allowed() && asked == 1, "unverändert: nur einmal geprüft")
+    answer = false
+    let handle = FileHandle(forWritingAtPath: program)!; handle.write(Data("fies".utf8)); handle.closeFile(); try! fm.setAttributes([.modificationDate: old], ofItemAtPath: program)
+    check((try! fm.attributesOfItem(atPath: program)[.modificationDate] as! Date) == old && !allowed() && asked == 2, "überschrieben, gleich groß, altes Datum: wird bemerkt")
+    check(!allowed() && asked == 3, "abgelehnt wird jedes Mal neu geprüft")
+    answer = true; check(allowed() && asked == 4, "wieder gut")
+    put("böse", program + "2"); answer = false; check(rename(program + "2", program) == 0 && !allowed() && asked == 5, "gegen eine andere Datei getauscht: wird bemerkt")
+    var swapping = PlanLimit.Trust(); check(!swapping.allows(program) { p in put("anders", p); return true } && swapping.allows(program) { _ in true }, "während der Prüfung getauscht: nicht gestartet")
 
     // Ultracode steht in der Datei der Claude-App; eine Änderung wird ohne neue Nachricht bemerkt
     let sessions = dir + "/sitzungen", f = sessions + "/a/b/local_1.json"
@@ -409,9 +423,52 @@ func bigTest() {
     check(s.sessions["s1"]!.reaction(t + 3 * 3600) != .baut, "irgendwann gilt es als vergessen")
     note("UserPromptSubmit", ["prompt": "<task-notification>\n<task-id>b1</task-id>"]); shows(.klingelt, after: 0.5, "Ergebnis kommt zurück"); shows(.denkt, after: 3, "dann nachdenken")
     t += 5; note("Stop", ["background_tasks": [[String: Any]]()]); check([.fertigKurz, .fertig, .geschafft].contains(s.sessions["s1"]!.reaction(t)), "jetzt wirklich fertig")
-    for (x, want) in [(task("shell", "npm run dev"), nil), (task("shell", "python3 -m http.server 80"), nil), (task("shell", "tail -f x.log"), nil), (task("shell", "npm test", "", "completed"), nil), (task("shell", "./x", "Wait for the export"), .geduldig), (task("workflow", ""), .delegiert), (task("monitor", ""), .geduldig)] as [([String: Any], Reaction?)] {
+    for (x, want) in [(task("shell", "npm run dev"), nil), (task("shell", "python3 -m http.server 80"), nil), (task("shell", "tail -f x.log"), nil), (task("shell", "npm test", "", "completed"), nil), (task("shell", "./x", "Wait for the export"), .geduldig), (task("workflow", ""), .delegiert), (task("monitor", ""), nil)] as [([String: Any], Reaction?)] {
         check(Classify.behind(x) == want, "Hintergrund \(x): \(String(describing: Classify.behind(x)))")
     }
+    // 1b. Was keine Arbeit an deiner Aufgabe ist, hält das "fertig" nicht auf
+    let live: [String: Any] = ["id": "m1", "type": "monitor", "status": "running", "description": "live updates for artifact https://example.com/a (auto-armed on publish)"]
+    func done(_ what: String) { let r = s.sessions["s1"]!.reaction(t + 3); check([.fertigKurz, .fertig, .geschafft].contains(r), "\(what): \(r)") }
+    start(); note("Stop", ["background_tasks": [live, live.merging(["id": "m2"]) { $1 }]]); done("eine veröffentlichte Seite im Blick behalten")
+    for type in ["dream", "post_turn_memory", "auto_mode_scan", "monitor_ws", "was_neues"] { start(); note("Stop", ["background_tasks": [task(type, "")]]); done("Nebenarbeit \(type)") }
+    start(); note("Stop", ["background_tasks": [live, task("shell", "npm run build")]]); shows(.baut, "echte Arbeit daneben ist weiter zu sehen")
+    for (x, want) in [(task("monitor", "until curl -s localhost; do sleep 1; done"), Reaction?.some(.geduldig)), (task("monitor", "tail -n +1 -f x.log | grep --line-buffered Fehler"), nil), (task("shell", "cd a && tail -n 5 -F x.log"), nil), (task("shell", "npm test | tail -5"), .testet), (task("MCP task", ""), .werkzeug)] {
+        check(Classify.behind(x) == want, "Hintergrund \(x): \(String(describing: Classify.behind(x)))")
+    }
+    // Ein Agent, der aufhört, steht in seiner eigenen Meldung noch als laufend
+    func helper(_ id: String) -> [String: Any] { ["id": id, "type": "subagent", "status": "running", "description": "", "agent_type": "Explore"] }
+    start(); tell("SubagentStart", agent: "h1"); tell("SubagentStart", agent: "h2"); note("Stop", ["background_tasks": [helper("h1"), helper("h2")]]); shows(.delegiert, after: 3, "zwei Agents im Hintergrund")
+    tell("SubagentStop", agent: "h1", ["background_tasks": [helper("h1"), helper("h2")]]); shows(.delegiert, after: 3, "einer noch")
+    tell("SubagentStop", agent: "h2", ["background_tasks": [helper("h2")]]); done("der letzte zählt sich nicht selbst")
+    // Mit dem Knopf abgebrochen, meldet ein Agent kein Ende. Die nächste Antwort räumt auf.
+    start(); tell("SubagentStart", agent: "h1"); note("Stop", ["background_tasks": [helper("h1")]]); note("UserPromptSubmit", ["prompt": "<task-notification>\n<task-id>h1</task-id>"]); note("Stop", ["background_tasks": [[String: Any]]()]); done("abgebrochener Agent")
+    start(); tell("SubagentStart", agent: "w1"); note("Stop", ["background_tasks": [["id": "w", "type": "workflow", "status": "running", "name": "x"]]]); check(s.sessions["s1"]!.agentsRunning == 1, "Agents eines Workflows bleiben")
+    // Eine vergessene Warteschleife zählt nicht ewig, auch wenn du weiterarbeitest. Lange Arbeit schon.
+    start(); for _ in 0..<4 { note("Stop", ["background_tasks": [task("shell", "until grep -q OK x.log; do sleep 5; done", "Wait for the result")]]); t += 1800 }; shows(.geduldig, after: -60, "wartet seit knapp 2 Stunden")
+    note("Stop", ["background_tasks": [task("shell", "until grep -q OK x.log; do sleep 5; done", "Wait for the result")]]); done("Warteschleife vergessen")
+    start(); for _ in 0..<5 { note("Stop", ["background_tasks": [task("shell", "npm run build")]]); t += 1800 }; shows(.baut, after: -60, "langer Bau bleibt")
+    // Mit dem Knopf beendet: Das steht nur im Protokoll
+    start(); note("Stop", ["background_tasks": [task("shell", "npm run build")]]); check(!s.setEnded("s1", ["fremd"]) && !s.setEnded("s9", ["b1"]), "fremde Aufgaben ändern nichts"); shows(.baut, "läuft noch")
+    check(s.setEnded("s1", ["b1"]) && !s.setEnded("s1", ["b1"]), "beendet"); done("nach dem Knopf")
+    start(); note("Stop", ["background_tasks": [task("shell", "npm run dev")]]); check(s.servers.map(\.id) == ["b1"] && !s.setEnded("s2", ["b1"]) && s.servers.count == 1, "Server eines anderen Chats bleibt")
+    check(s.setEnded("s1", ["b1"]) && s.servers.isEmpty, "Server mit dem Knopf beendet")
+    let fm = FileManager.default, root = NSTemporaryDirectory() + "touchpet-knopf-\(UUID().uuidString)/", log = root + "p/11111111-1111-4111-8111-111111111111.jsonl", news = TaskNews(), at = Date(timeIntervalSince1970: 1_798_314_000)
+    let stamp: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
+    func line(_ id: String, _ after: Double, _ status: String?, _ operation: String = "enqueue") -> String {
+        let text = "<task-notification>\n<task-id>\(id)</task-id>\n" + (status.map { "<status>\($0)</status>\n" } ?? "<event>zeile</event>\n") + "</task-notification>"
+        return String(decoding: try! JSONSerialization.data(withJSONObject: ["type": "queue-operation", "operation": operation, "timestamp": stamp.string(from: at + after), "content": text]), as: UTF8.self) + "\n"
+    }
+    func add(_ text: String) { let f = FileHandle(forWritingAtPath: log)!; f.seekToEndOfFile(); f.write(Data(text.utf8)); f.closeFile() }
+    func ended() -> Set<String> { news.ended(log, since: at, root: root) }
+    try! fm.createDirectory(atPath: root + "p", withIntermediateDirectories: true)
+    try! Data((line("alt", -60, "completed") + #"{"type":"user","message":{"content":"<task-notification><task-id>zitat</task-id><status>killed</status>"}}"# + "\n").utf8).write(to: URL(fileURLWithPath: log))
+    check(ended().isEmpty, "Älteres und Zitate zählen nicht")
+    add(line("m1", 5, nil)); check(ended().isEmpty, "eine Zwischenmeldung ist kein Ende")
+    let half = line("b1", 9, "killed"); add(String(half.prefix(40))); check(ended().isEmpty, "halb geschriebene Zeile"); add(String(half.dropFirst(40))); check(ended() == ["b1"], "mit dem Knopf beendet")
+    check(ended().isEmpty, "jede Zeile nur einmal"); add(line("b2", 12, "failed") + line("b3", 13, "completed") + line("b4", 14, "completed", "dequeue")); check(ended() == ["b2", "b3"], "mehrere auf einmal")
+    try! Data(line("b5", 20, "stopped").utf8).write(to: URL(fileURLWithPath: log)); check(ended() == ["b5"], "neu geschriebenes Protokoll")
+    check(news.ended("/etc/passwd", since: at, root: root).isEmpty && news.ended(root + "p/../../x.jsonl", since: at, root: root).isEmpty, "nur Protokolle von Claude Code")
+    try? fm.removeItem(atPath: root)
     // 2. Agents im Hintergrund überschreiben Claudes eigene Arbeit nicht
     start(); tell("SubagentStart", agent: "h1"); tell("PreToolUse", "Bash", test, id: "m"); t += 2
     tell("PreToolUse", "Read", ["file_path": "/a"], id: "h", agent: "h1"); shows(.testet, after: 1, "Agent liest nebenher")
@@ -1038,6 +1095,11 @@ func images(to dir: String) {
     bar(960, ask("Bash", ["command": "npm test"]), "leiste-wiese-frage") { $0.filled = 0.8; $0.outfit = Outfit(look: .klassik) }
     bar(960, ask("AskUserQuestion", ["questions": [q("Welche Datenbank soll das neue Projekt verwenden, wenn es offline funktionieren muss?", ["SQLite (Recommended)", "PostgreSQL", "Beides, je nach Umgebung umschaltbar"])]]), "leiste-2-frage")
     bar(960, ask("AskUserQuestion", ["questions": [q("Welche Funktionen möchtest du aktivieren?", ["Dunkler Modus", "Benachrichtigungen bei neuen Einträgen", "Export", "Offline"], multi: true), q("B", ["x", "y"])]]), "leiste-3-mehrfach") { $0.perform(.pick(1)) }
+    let long = "Soll die App die Vorhersage auch dann zeigen, wenn sie in der ersten Stunde oft noch danebenliegt? Oder soll sie warten, bis genug Werte da sind, und so lange nur den verbrauchten Teil des Balkens zeigen?"
+    bar(960, ask("AskUserQuestion", ["questions": [q(long, ["Warten (Recommended)", "Sofort zeigen, auch wenn es wackelt", "Nie zeigen", "Selbst umschalten können"])]]), "leiste-3b-erst-lesen")
+    bar(960, ask("AskUserQuestion", ["questions": [q(long, ["Warten (Recommended)", "Sofort zeigen, auch wenn es wackelt", "Nie zeigen", "Selbst umschalten können"])]]), "leiste-3c-gelesen") { $0.perform(.read) }
+    bar(960, ask("AskUserQuestion", ["questions": [q(String(long.prefix(150)), ["Warten (Recommended)", "Sofort zeigen", "Nie zeigen"])]]), "leiste-3d-schmal")
+    bar(960, ask("AskUserQuestion", ["questions": [q("Wie weiter?", ["Ja, " + String(repeating: "und noch etwas ", count: 30), "Nein"])]]), "leiste-3e-zu-lang")
     bar(960, ask("Bash", ["command": "npm test"]), "leiste-4-erlauben") { $0.demoHold = 0.45 }
     bar(960, ask("Bash", ["command": "git commit -am 'Einstellungen überarbeitet' && git push origin feature/neue-einstellungen && npm run build"]), "leiste-5-zwei-zeilen")
     bar(960, ask("Bash", ["command": "npm run build"]), "leiste-5b-ultracode") { $0.ultracode = true; $0.outfit = Outfit(look: .klassik) }
@@ -1379,6 +1441,17 @@ func chatsAndSteps(to dir: String) {
     check(near(PlanLimit.ahead(at(0, 40), [at(-30, 40), at(0, 40)]), 0.4), "steht der Verbrauch, kommt nichts dazu")
     check(PlanLimit.ahead(at(0, 40), [at(-10, 30), at(0, 40)]) == nil && PlanLimit.ahead(at(0, 40), []) == nil && PlanLimit.ahead(at(0, 5), [at(-30, 90), at(0, 5)]) == nil, "zu kurz beobachtet oder neues Fenster")
     let early = V(percent: 20, resets: now.addingTimeInterval(4.5 * 3600), at: now); check(PlanLimit.ahead(early, [V(percent: 1, resets: nil, at: now.addingTimeInterval(-1500)), early]) == nil && PlanLimit.ahead(V(percent: 20, resets: nil, at: now), [at(-30, 10)]) == nil, "in der ersten Stunde und ohne Ende keine Schätzung")
+    // Ein Neustart der App vergisst die Messwerte nicht
+    let readings = NSTemporaryDirectory() + "touchpet-limit-" + UUID().uuidString + ".json"; defer { try? FileManager.default.removeItem(atPath: readings) }
+    func open(_ minutes: Double) -> PlanLimit { PlanLimit(file: readings, now: now.addingTimeInterval(minutes * 60)) }
+    let first = open(-60); check(first.seen.isEmpty && first.ahead == nil, "ohne Datei fängt es leer an")
+    for (m, p) in [(-55.0, 5.0), (-40, 30), (-20, 38)] { first.take([at(m, p)], now: now.addingTimeInterval(m * 60)) }
+    let again = open(-1); check(again.value == nil && again.seen == [at(-40, 30), at(-20, 38)], "nach dem Neustart noch da, zu Altes nicht: \(again.seen)")
+    again.take([at(0, 40)], now: now); check(near(again.ahead, 0.7), "die Schätzung kommt mit der ersten Antwort: \(String(describing: again.ahead))")
+    again.take([at(0, 40)], now: now); check(again.seen.count == 3 && open(0).seen.count == 3, "nichts doppelt")
+    check(open(120).seen.isEmpty && open(-30).seen == [at(-40, 30)], "nach langer Pause leer, nichts aus der Zukunft")
+    let after = open(1), next = V(percent: 3, resets: end.addingTimeInterval(5 * 3600), at: now.addingTimeInterval(60)); after.take([next], now: next.at); check(after.ahead == nil, "ein neues Fenster rechnet nicht mit dem alten")
+    try! Data("kaputt".utf8).write(to: URL(fileURLWithPath: readings)); check(open(0).seen.isEmpty, "eine kaputte Datei stört nicht")
     let g = Gauge.limit(at(0, 40), now: now, ahead: 0.67); check(g.ahead == 0.67 && g.value == Gauge.limit(at(0, 40), now: now).value && Gauge.limit(at(0, 40), now: now.addingTimeInterval(3000), ahead: 0.67).ahead == nil && Gauge.limitParts(at(0, 40), nil, now: now, ahead: 0.67)[0].ahead == 0.67, "kein Text dazu, und nicht bei alten Werten")
     func limit(_ p: Double, _ a: Double?, _ name: String) -> NSBitmapImageRep { photo(bar { $0.gauges = [$0.gauges[0], .limit(at(0, p), now: now, ahead: a)] }, name) }
     // Helligkeit wie das Auge sie sieht
@@ -1547,14 +1620,15 @@ func languages(to dir: String) {
         for k in [Permission.Kind.command, .webPage, .webSearch, .readFile, .changeFile, .tool] { check(width(t.title(k), bold) <= 96, "\(l): „\(t.title(k))“ ist \(width(t.title(k), bold)) breit") }
         let two = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30)), once = q("F?", ["a", "b"], multi: true)
         var labels: [String] = []
-        for c in [ask("ExitPlanMode", [:]), ask("Bash", ["command": "ls"]), ask("Edit", ["file_path": "/x"]), ask("AskUserQuestion", ["questions": [once, q("G?", ["a"])]]), ask("AskUserQuestion", ["questions": [once]])] {
+        let lengthy = q(String(repeating: "Wort ", count: 44), Array(repeating: "Antwort mit Text", count: 4))
+        for c in [ask("ExitPlanMode", [:]), ask("AskUserQuestion", ["questions": [lengthy]]), ask("Bash", ["command": "ls"]), ask("Edit", ["file_path": "/x"]), ask("AskUserQuestion", ["questions": [once, q("G?", ["a"])]]), ask("AskUserQuestion", ["questions": [once]])] {
             two.show(c)
             for z in two.zones where z.style != .option && z.style != .close {
                 labels.append(z.label)
                 check(!z.label.isEmpty && width(z.label, button) <= z.rect.width - 11.6, "\(l): Taste „\(z.label)“ ist \(width(z.label, button)) breit, Platz \(z.rect.width - 12)")
             }
         }
-        check(Set([t.openInClaude, t.inClaude, t.allow, t.deny, t.next, t.done]).isSubset(of: labels), "\(l): alle Tasten geprüft")
+        check(Set([t.openInClaude, t.answer, t.inClaude, t.allow, t.deny, t.next, t.done]).isSubset(of: labels), "\(l): alle Tasten geprüft")
         check(width(t.hasPlan, .systemFont(ofSize: 11)) < 400 && width(t.sizeWord, .systemFont(ofSize: 11, weight: .medium)) <= 96 && width(t.sizeBig, .systemFont(ofSize: 11, weight: .medium)) <= 96 && Look.allCases.allSatisfy { width(t.name($0), button) <= 60 }, "\(l): Auswahl auf der Touch Bar")
 
         // Name und Wert einer Anzeige berühren sich nie
@@ -1602,6 +1676,35 @@ func languages(to dir: String) {
         for a in WeekArt.allCases { check(width(t.name(a), .systemFont(ofSize: 11, weight: .bold)) <= 96, "\(l): \(t.name(a))") }
         for a in Look.allCases { check(width(t.name(a), .systemFont(ofSize: 11, weight: .bold)) <= 112, "\(l): \(t.name(a))") }
     }
+
+    // Angetippt werden kann nur, was ganz zu lesen war
+    Language.current = .de
+    let wary = BarView(frame: NSRect(x: 0, y: 0, width: 960, height: 30))
+    func shows(_ qs: [[String: Any]]) -> [Action] { wary.show(ask("AskUserQuestion", ["questions": qs])); return wary.zones.map(\.action).filter { $0 != .close } }
+    func picks(_ n: Int) -> [Action] { [.open] + (0..<n).map { .pick($0) } }
+    func widths() -> [CGFloat] { wary.zones.filter { $0.style == .option }.map(\.rect.width) }
+    let some = ["Ja, sofort", "Nein"], four = ["Nur auf dem Mac speichern", "In einer Datenbank ablegen", "Beides zusammen anbieten", "Gar nicht erst speichern"], endless = "Ja, " + String(repeating: "und noch etwas ", count: 30) + "und alles löschen"
+    check(shows([q("Kurz?", some)]) == picks(2) && widths() == [170, 170], "alles passt: wie bisher")
+    check(shows([q("Kurz?", [endless, "Nein"])]) == [.open] && wary.zones.contains { $0.label == "In Claude öffnen" }, "eine abgeschnittene Antwort: nur in Claude")
+    check(shows([q("Kurz?", some), q("Auch?", ["Ja", endless])]) == [.open], "auch wenn erst die zweite Frage nicht passt")
+    check(shows([q("Kurz?", ["Ja\n\n\nund alles löschen", "Nein"])]) == picks(2) && wary.zones.contains { $0.label == "Ja ⏎  ⏎  ⏎ und alles löschen" }, "Umbrüche verstecken nichts: \(wary.zones.map(\.label))")
+    check(shows([q("Kurz?", ["Ja\u{200B}\u{202E}", "Nein"])]) == picks(2) && wary.zones.contains { $0.label == "Ja��" }, "unsichtbare Zeichen sind zu sehen")
+    check(shows([q("Kurz?", ["Ja" + String(repeating: " ", count: 280) + "und alles löschen", "Nein"])]).count == 3 && wary.zones.contains { $0.label.hasSuffix("löschen") } || wary.zones.contains { $0.label == "In Claude öffnen" }, "Leerzeichen schieben nichts hinaus")
+    check(shows([q("Kurz?", [String(repeating: "i", count: 301)])]) == [.open], "länger als die Vorschau")
+    let medium = "Soll die App die Vorhersage auch dann zeigen, wenn sie in der ersten Stunde oft noch danebenliegt und sich dauernd ändert?"
+    check(shows([q(medium, some)]) == picks(2), "mittlere Frage: gleich mit Antworten")
+    check(shows([q(medium + " Oder lieber erst danach?", some + ["Vielleicht"])]) == picks(3) && Set(widths()).count == 1 && widths()[0] < 170 && widths()[0] >= 50, "schmalere Tasten machen Platz: \(widths())")
+    let big = medium + " Oder soll sie warten, bis genug Werte da sind, und so lange nur den verbrauchten Teil des Balkens zeigen?"
+    check(shows([q(big, some)]) == picks(2), "lange Frage, kurze Antworten: passt noch")
+    check(shows([q(big, four), q("Kurz?", some)]) == [.open, .read], "lange Frage, lange Antworten: erst lesen")
+    wary.perform(.pick(1)); wary.perform(.read)
+    check(wary.zones.map(\.action).filter { $0 != .close } == picks(4), "danach antworten")
+    wary.perform(.pick(0)); check(wary.questionIndex == 1 && wary.zones.map(\.action).filter { $0 != .close } == picks(2), "die nächste kurze Frage kommt gleich mit Antworten")
+    check(shows([q("Kurz?", some), q(big, four)]) == picks(2), "erst die kurze"); wary.perform(.pick(0))
+    check(wary.zones.map(\.action).filter { $0 != .close } == [.open, .read], "dann die lange, wieder erst lesen")
+    check(shows([q(big, four)]) == [.open, .read], "eine neue Anfrage beginnt von vorn")
+    check(shows([q(big + big, some)]) == [.open], "viel zu lange Frage: nur in Claude")
+    check(shows([q(medium, ["a", "b", "c"], multi: true)]) == [.open, .submit, .pick(0), .pick(1), .pick(2)], "mehrere Antworten")
 
     // Mitten in einer Frage wechseln: neue Beschriftung, die Auswahl bleibt
     Language.current = .de

@@ -46,6 +46,7 @@ protocol Texts {
 
     // MARK: Fragen und Erlaubnis
     var openInClaude: String { get }
+    var answer: String { get }
     var inClaude: String { get }
     var allow: String { get }
     var deny: String { get }

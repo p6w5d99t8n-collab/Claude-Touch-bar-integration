@@ -34,10 +34,11 @@ struct Session {
     var compactsItself = false
     var steps = Steps()
     var answering = false     // der letzte Schritt vor der Antwort an dich ist getan
-    var behind: [Reaction] = [], behindSince = Date.distantPast     // was nach der Antwort im Hintergrund weiterläuft
+    var behind: [Behind] = [], behindSince = Date.distantPast       // was nach der Antwort im Hintergrund weiterläuft, und wann das gemeldet wurde
     var tally = Tally()       // was seit deiner letzten Nachricht zusammengekommen ist
 
     struct Running { var kind: Reaction, tool: String, file: String, at: Date }
+    struct Behind { var id: String, kind: Reaction, since: Date }
 
     /// Wie viele Agents gerade arbeiten.
     var agentsRunning: Int { flows.running.union(helpers.keys).count }
@@ -46,11 +47,14 @@ struct Session {
 
     func moment(_ now: Date) -> Reaction? { momentStart <= now && momentEnd > now ? momentKind : nil }
 
-    /// Was noch läuft, obwohl Claude dir schon geantwortet hat. Nach zwei Stunden ohne Neuigkeit gilt es als vergessen.
+    /// Was noch läuft, obwohl Claude dir schon geantwortet hat. Nach zwei Stunden ohne Neuigkeit gilt es als vergessen,
+    /// eine Warteschleife auch dann, wenn Claude inzwischen weitergearbeitet hat: Worauf sie wartet, kommt wohl nicht mehr.
     func leftover(_ now: Date) -> Reaction? {
         if delegating { return .delegiert }
-        return now.timeIntervalSince(behindSince) < 2 * 3600 ? behind.first : nil
+        guard now.timeIntervalSince(behindSince) < Self.forgotten else { return nil }
+        return behind.first { $0.kind != .geduldig || now.timeIntervalSince($0.since) < Self.forgotten }?.kind
     }
+    private static let forgotten = 2 * 3600.0
 
     /// Was das Tier gerade zeigen soll.
     func reaction(_ now: Date) -> Reaction {
@@ -228,8 +232,16 @@ final class Store {
         }
         var new: Ask?
         if let tasks = e["background_tasks"] as? [[String: Any]] {
-            s.behind = tasks.compactMap(Classify.behind)
+            // Ein Agent, der gerade aufhört, steht selbst noch als laufend in der Liste.
+            let known = Dictionary(s.behind.map { ($0.id, $0.since) }) { a, _ in a }, ids = Set(tasks.compactMap { $0["id"] as? String })
+            s.behind = tasks.compactMap { x in
+                let id = x["id"] as? String ?? ""
+                guard agent == nil || id != agent, let kind = Classify.behind(x) else { return nil }
+                return .init(id: id, kind: kind, since: known[id] ?? t)
+            }
             s.behindSince = t
+            // Wird ein Agent abgebrochen, meldet er kein Ende. Hat Claude geantwortet, läuft nur noch, was in der Liste steht; Agents eines Workflows stehen dort nicht einzeln.
+            if event == "Stop", !tasks.contains(where: { ["workflow", "teammate"].contains($0["type"] as? String ?? "") }) { s.helpers = s.helpers.filter { ids.contains($0.key) } }
             let running = tasks.filter(Classify.isServer).compactMap { $0["id"] as? String }
             servers.removeAll { $0.session == sid && $0.port == nil && !running.contains($0.id) }
             for id in running { note(id, sid, s.cwd) }
@@ -482,6 +494,17 @@ final class Store {
         return true
     }
 
+    /// Diese Hintergrundaufgaben sind zu Ende, ohne dass Claude dazu etwas gemeldet hat. Gibt zurück, ob sich etwas geändert hat.
+    func setEnded(_ id: String, _ tasks: Set<String>) -> Bool {
+        let before = servers.count
+        servers.removeAll { $0.session == id && tasks.contains($0.id) }
+        guard var s = sessions[id], s.behind.contains(where: { tasks.contains($0.id) }) || !tasks.isDisjoint(with: s.helpers.keys) else { return servers.count != before }
+        s.behind.removeAll { tasks.contains($0.id) }
+        s.helpers = s.helpers.filter { !tasks.contains($0.key) }
+        sessions[id] = s
+        return true
+    }
+
     private func rest(_ id: String) {
         sessions[id]!.activity = .idle
         sessions[id]!.workStart = nil
@@ -585,10 +608,14 @@ enum FullText {
         (0x20...0x7E).contains(u.value) || ((0xA1...0x17F).contains(u.value) && u.value != 0xAD)
     }
 
+    private static let longest = 300
+    /// Steht in der Vorschau der ganze Text?
+    static func previewsAll(_ s: String) -> Bool { s.unicodeScalars.count <= longest }
+
     /// Einzeilige Vorschau für alles andere; Umbrüche und unsichtbare Zeichen werden sichtbar ersetzt.
     static func preview(_ s: String) -> String {
         var out = ""
-        for u in s.unicodeScalars.prefix(300) {
+        for u in s.unicodeScalars.prefix(longest) {
             if u == "\n" || u == "\r" { out += " ⏎ " }
             else if u.properties.generalCategory == .control || u.properties.generalCategory == .format { out += "�" }
             else { out.unicodeScalars.append(u) }
