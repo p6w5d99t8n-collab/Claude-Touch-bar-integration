@@ -65,6 +65,22 @@ static int peer_is_app(int fd) {
     return strncmp(me, peer, dir) == 0 && strcmp(peer + dir, PEER) == 0;
 }
 
+// When Claude Code compacts a chat can be set at launch, and then it is in no file. Only these four variables are passed
+// on, and only if the value is short and made of letters, digits and dots.
+static void launch_switches(char *out, size_t max) {
+    static const char *const names[] = { "DISABLE_COMPACT", "DISABLE_AUTO_COMPACT", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" };
+    size_t used = 0;
+    out[0] = 0;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        const char *v = getenv(names[i]);
+        size_t n = v ? strspn(v, "0123456789.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") : 0;
+        if (!n || v[n] || n > 12) continue;
+        int w = snprintf(out + used, max - used, " %s=%s", names[i], v);
+        if (w < 0 || (size_t)w >= max - used) { out[used] = 0; return; }
+        used += (size_t)w;
+    }
+}
+
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     int wait = argc > 1 && strcmp(argv[1], "--wait") == 0;
@@ -89,11 +105,12 @@ int main(int argc, char **argv) {
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &two, sizeof two);
     if (!wait) setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &two, sizeof two);
 
-    // Header "<length> <bundle id of the program Claude runs in>\n", then the JSON. The connection stays open: if this
+    // Header "<length> <bundle id of the program Claude runs in>[ NAME=value ...]\n", then the JSON. The connection stays open: if this
     // program ends (because you answered in Claude), the app notices right away.
     const char *app = getenv("__CFBundleIdentifier");
-    char head[300];
-    int h = snprintf(head, sizeof head, "%zu %.200s\n", len, app ? app : "-");
+    char head[480], more[200];
+    launch_switches(more, sizeof more);
+    int h = snprintf(head, sizeof head, "%zu %.200s%s\n", len, app ? app : "-", more);
     if (h < 0 || h >= (int)sizeof head || write_all(fd, head, (size_t)h) || write_all(fd, json, len)) return 0;
 
     size_t rlen = 0;

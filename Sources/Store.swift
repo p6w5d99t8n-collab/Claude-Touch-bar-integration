@@ -27,7 +27,10 @@ struct Session {
     var transcript = ""       // Gesprächsprotokoll; daraus wird nur der Token-Verbrauch gelesen
     var contextUsed: Int?
     var contextSize: Int?
-    var compactAt: Int?     // hier fasst Claude Code von selbst zusammen
+    var launch: [String: String] = [:]      // Schalter für das Zusammenfassen, mit denen Claude Code gestartet wurde
+    var compact: AutoCompact.Rule?
+    /// Hier fasst Claude Code von selbst zusammen; nil = gar nicht oder unbekannt.
+    var compactAt: Int? { contextSize.flatMap { compact?.point(used: contextUsed, size: $0) } }
     var compactsItself = false
     var steps = Steps()
     var answering = false     // der letzte Schritt vor der Antwort an dich ist getan
@@ -196,6 +199,7 @@ final class Store {
         if agent == nil {
             if let p = e["transcript_path"] as? String { s.transcript = p }
             if let n = (e["context_window"] as? [String: Any])?["context_window_size"] as? Int { s.contextSize = n }
+            if let l = e[HookServer.launchKey] as? [String: String], s.launch != l { s.launch = l }
         }
         let key = e["tool_use_id"] as? String ?? tool
 
@@ -463,7 +467,7 @@ final class Store {
     }
 
     func setContext(_ id: String, _ tokens: Int) { sessions[id]?.contextUsed = tokens }
-    func setCompact(_ id: String, _ tokens: Int?) { sessions[id]?.compactAt = tokens }
+    func setCompact(_ id: String, _ rule: AutoCompact.Rule?) { sessions[id]?.compact = rule }
     /// Was Claude inzwischen selbst gemeldet hat, ist neuer.
     func setSteps(_ id: String, _ steps: Steps) { if let s = sessions[id] { sessions[id]!.steps.recover(steps, answered: ![.thinking, .tool, .waiting].contains(s.activity)) } }
 

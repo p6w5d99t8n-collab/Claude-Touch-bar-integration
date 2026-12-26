@@ -212,13 +212,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     /// Sieht in den Einstellungen nach, ab wann dieser Chat von selbst zusammengefasst wird; höchstens alle 15 Sekunden.
     private func refreshCompact(_ sid: String) {
-        guard let s = store.sessions[sid], let size = s.contextSize, let d = desk.sessions[sid], Date().timeIntervalSince(compactAt[sid] ?? .distantPast) > 15 else { return }
+        guard let s = store.sessions[sid], let d = desk.sessions[sid], Date().timeIntervalSince(compactAt[sid] ?? .distantPast) > 15 else { return }
         compactAt[sid] = Date()
         reading.async { [weak self] in
-            let point = AutoCompact.point(model: d.model, size: size, folder: s.cwd)
+            let rule = AutoCompact.rule(model: d.model, folder: s.cwd, launch: s.launch)
             DispatchQueue.main.async {
-                guard let self, self.store.sessions[sid]?.compactAt != point else { return }
-                self.store.setCompact(sid, point)
+                guard let self, self.store.sessions[sid]?.compact != rule else { return }
+                self.store.setCompact(sid, rule)
                 self.update()
             }
         }

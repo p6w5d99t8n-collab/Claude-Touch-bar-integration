@@ -47,22 +47,47 @@ enum AutoCompact {
     /// So viel Platz lässt Claude Code bis zum Ende des Fensters frei ("Autocompact buffer" in `/context`).
     static let buffer = 33_000
 
-    /// Anzahl Tokens, bei der zusammengefasst wird; nil = ausgeschaltet oder unbekannt.
-    static func point(model: String, size: Int, folder: String, home: String = NSHomeDirectory()) -> Int? {
+    /// Kleiner geht es nicht: Beim Start zählt weniger als so viel, in den Einstellungen gar nicht.
+    static let smallest = 100_000
+
+    /// Wann ein Chat zusammengefasst wird. Die Stelle selbst hängt auch davon ab, wie voll er schon ist.
+    struct Rule: Equatable {
+        var window: Int?            // nil = das ganze Fenster des Modells
+        var isDefault = false       // Vorgabe für das Modell, nicht selbst eingestellt
+        var percent: Double?        // schon bei so viel Prozent davon
+
+        /// Anzahl Tokens, bei der zusammengefasst wird.
+        func point(used: Int?, size: Int) -> Int? {
+            var window = min(size, self.window ?? size)
+            // Wer einen Chat fortsetzt, der schon über die Vorgabe hinaus ist, bekommt bis zum nächsten Zusammenfassen das ganze Fenster. Geplante Aufgaben auch:
+            // https://code.claude.com/docs/en/model-config#sessions-that-run-past-400k-by-default
+            if isDefault, let used, used > window { window = size }
+            guard window > 2 * buffer else { return nil }
+            return min(window - buffer, percent.map { Int(Double(window) * $0 / 100) } ?? .max)
+        }
+    }
+
+    /// Diese Schalter gibt man beim Start mit. Sie stehen in keiner Datei, das Hilfsprogramm für die Hooks reicht sie weiter.
+    static let switches = ["DISABLE_COMPACT", "DISABLE_AUTO_COMPACT", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"]
+
+    /// nil = ausgeschaltet oder unbekannt.
+    static func rule(model: String, folder: String, launch: [String: String] = [:], home: String = NSHomeDirectory()) -> Rule? {
         let model = model.replacingOccurrences(of: #"\[.*\]$"#, with: "", options: .regularExpression)
         guard !model.isEmpty else { return nil }
         // Die Einstellungen im Ordner des Chats gehen vor.
         var files = [home + "/.claude/settings.json"]
         if folder.hasPrefix("/"), folder != home { files = [folder + "/.claude/settings.local.json", folder + "/.claude/settings.json"] + files }
         let all = files.compactMap { FileManager.default.contents(atPath: $0) }.compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-        func environment(_ key: String) -> String? { all.lazy.compactMap { ($0["env"] as? [String: Any])?[key] }.first.map { "\($0)" } }
+        func environment(_ key: String) -> String? { launch[key] ?? all.lazy.compactMap { ($0["env"] as? [String: Any])?[key] }.first.map { "\($0)" } }
         for key in ["DISABLE_COMPACT", "DISABLE_AUTO_COMPACT"] { if let v = environment(key), ["1", "true", "yes", "on"].contains(v.lowercased()) { return nil } }
         if all.lazy.compactMap({ $0["autoCompactEnabled"] as? Bool }).first == false { return nil }
 
-        let chosen = environment("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
-            ?? all.lazy.compactMap { (($0["modelSettings"] as? [String: Any])?[model] as? [String: Any])?["autoCompactWindow"] ?? $0["autoCompactWindow"] }.first.map { "\($0)" }
-        let window = min(size, chosen.flatMap(number) ?? served(model, home: home) ?? size)
-        return window > 2 * buffer ? window - buffer : nil
+        let percent = environment("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE").flatMap(Double.init).flatMap { (1...100).contains($0) ? $0 : nil }
+        let own = all.lazy.compactMap { (($0["modelSettings"] as? [String: Any])?[model] as? [String: Any])?["autoCompactWindow"] ?? $0["autoCompactWindow"] }.first.map { "\($0)" }
+        if let n = environment("CLAUDE_CODE_AUTO_COMPACT_WINDOW").flatMap(number) { return Rule(window: max(n, smallest), percent: percent) }
+        if let n = own.flatMap(number), n >= smallest { return Rule(window: n, percent: percent) }
+        // Mit eigener Prozentangabe gilt sie für das ganze Fenster.
+        return Rule(window: percent == nil ? served(model, home: home) : nil, isDefault: true, percent: percent)
     }
 
     /// "400000", "400k" oder "1m"; "auto" ist keine Zahl.

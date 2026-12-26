@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2 (26 December 2026)
+
+- The app now notices when a chat may use the full 1M context. That is the case when you continue a chat that is already past 400k tokens. The mark, the free space and the background all follow.
+- Auto-compact settings given when Claude Code starts (`DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` and two others) are taken into account.
+
 ## 1.5.1 (24 December 2026)
 
 - The numbers that count down until the limit resets are drawn in the style of the pet, so with Classic they are made of blocks.

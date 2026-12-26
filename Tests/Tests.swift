@@ -276,9 +276,9 @@ func values() {
     // Ab wann von selbst zusammengefasst wird, steht in den Einstellungen von Claude Code
     let home = dir + "/zuhause", place = dir + "/projekt"
     for d in [home, place] { try! fm.createDirectory(atPath: d + "/.claude", withIntermediateDirectories: true) }
-    func compactPoint(_ settings: String, _ model: String = "claude-opus-5-6", size: Int = 1_000_000, project: String = "{}", served: String = "{}") -> Int? {
+    func compactPoint(_ settings: String, _ model: String = "claude-opus-5-6", size: Int = 1_000_000, project: String = "{}", served: String = "{}", used: Int? = nil, launch: [String: String] = [:]) -> Int? {
         write([settings], to: home + "/.claude/settings.json"); write([project], to: place + "/.claude/settings.json"); write([served], to: home + "/.claude.json")
-        return AutoCompact.point(model: model, size: size, folder: place, home: home)
+        return AutoCompact.rule(model: model, folder: place, launch: launch, home: home)?.point(used: used, size: size)
     }
     let blanket = #"{"a":{"x":"}"},"cachedFeatureFlags":{"tengu_glimmering_blanket":{"windows":{"claude-opus-5-6":400000},"hostPercent":92},"b":1}}"#
     let own = #"{"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":400000},"claude-sonnet-5-5":{"autoCompactWindow":1000000},"claude-fable-5":{"autoCompactWindow":"auto"}}}"#
@@ -288,6 +288,29 @@ func values() {
     check(compactPoint(#"{"autoCompactEnabled":false}"#, served: blanket) == nil && compactPoint(#"{"env":{"DISABLE_AUTO_COMPACT":"1"}}"#, served: blanket) == nil && compactPoint("{}", "", served: blanket) == nil, "ausgeschaltet oder unbekannt: kein Strich")
     check(compactPoint(#"{"autoCompactWindow":600000}"#, project: #"{"autoCompactWindow":300000}"#) == 267_000 && compactPoint("kaputt", project: "", served: "{") == 967_000, "Projekt geht vor, kaputte Dateien stören nicht")
     check(compactPoint(own, "claude-opus-5-5", project: #"{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"500k"}}"#) == 467_000 && AutoCompact.number("1m") == 1_000_000 && AutoCompact.number("auto") == nil, "Umgebungsvariable geht vor")
+    // Ein Chat, der schon größer als die Vorgabe ist und fortgesetzt wird, hat das ganze Fenster, bis er zusammengefasst wurde
+    check([nil, 0, 370_000, 400_000].allSatisfy { compactPoint("{}", served: blanket, used: $0) == 367_000 } && compactPoint("{}", served: blanket, used: 400_001) == 967_000 && compactPoint("{}", served: blanket, used: 704_000) == 967_000, "über der Vorgabe gilt das ganze Fenster")
+    check(compactPoint(own, "claude-opus-5-5", served: blanket, used: 464_000) == 367_000 && compactPoint("{}", size: 200_000, served: blanket, used: 190_000) == 167_000 && compactPoint(#"{"autoCompactEnabled":false}"#, served: blanket, used: 704_000) == nil, "nicht bei eigener Einstellung, kleinem Fenster oder ausgeschaltet")
+    // Beim Start mitgegeben
+    let window = "CLAUDE_CODE_AUTO_COMPACT_WINDOW", percent = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+    check(["DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"].allSatisfy { compactPoint("{}", served: blanket, launch: [$0: "1"]) == nil && compactPoint("{}", served: blanket, launch: [$0: "0"]) == 367_000 }, "beim Start ausgeschaltet")
+    check(compactPoint(own, "claude-opus-5-5", project: #"{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"500k"}}"#, launch: [window: "1m"]) == 967_000 && compactPoint(own, "claude-opus-5-5", launch: [window: "200"]) == 67_000 && compactPoint(own, "claude-opus-5-5", launch: [window: "auto"]) == 367_000, "Fenster vom Start geht vor, zu klein zählt als 100k, Unsinn gar nicht")
+    check(compactPoint(#"{"autoCompactWindow":500}"#, served: blanket) == 367_000, "zu kleine Einstellung zählt nicht")
+    check(compactPoint("{}", served: blanket, launch: [percent: "50"]) == 500_000 && compactPoint("{}", served: blanket, launch: [percent: "100"]) == 967_000 && compactPoint(own, "claude-opus-5-5", launch: [percent: "50"]) == 200_000 && compactPoint("{}", served: blanket, launch: [percent: "0"]) == 367_000, "eigene Prozentangabe")
+    // Die Marke wandert mit dem Kontext, ohne dass noch einmal in den Einstellungen nachgesehen wird
+    let filling = Store()
+    func hears(_ extra: [String: Any]) { filling.handle(event("PreToolUse", tool: "Read", extra: extra), app: "-") { _ in } }
+    hears(["context_window": ["context_window_size": 1_000_000]])
+    func mark(_ used: Int) -> Int? { filling.setContext("s1", used); return filling.sessions["s1"]!.compactAt }
+    check(mark(704_000) == nil, "vor dem Nachsehen keine Marke")
+    filling.setCompact("s1", AutoCompact.Rule(window: 400_000, isDefault: true))
+    check(mark(350_000) == 367_000 && mark(704_000) == 967_000 && mark(60_000) == 367_000, "nach dem Zusammenfassen gilt wieder die Vorgabe")
+    _ = mark(704_000); let wide = filling.sessions["s1"]!
+    check(Gauge.context(used: 704_000, size: wide.contextSize, compact: wide.compactAt).mark == 0.967 && Slice.context(used: 704_000, size: wide.contextSize, compact: wide.compactAt, parts: nil).last?.value == "263k" && Growth.part(used: 704_000, size: wide.contextSize, compact: wide.compactAt) < 0.73, "Anzeige, freier Platz und Welt rechnen mit dem ganzen Fenster")
+    filling.setCompact("s1", nil); let open = filling.sessions["s1"]!
+    check(open.compactAt == nil && Gauge.context(used: 704_000, size: open.contextSize, compact: open.compactAt).mark == nil && Slice.context(used: 704_000, size: open.contextSize, compact: open.compactAt, parts: nil).last?.value == "296k", "ausgeschaltet: keine Marke, Platz bis zum Ende")
+    hears([HookServer.launchKey: ["DISABLE_AUTO_COMPACT": "1"]]); check(filling.sessions["s1"]!.launch == ["DISABLE_AUTO_COMPACT": "1"], "Schalter vom Start gemerkt")
+    hears([:]); check(filling.sessions["s1"]!.launch.count == 1, "eine Meldung ohne Angabe ändert nichts")
 
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Europe/Berlin")!
     let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 11, minute: 21, second: 59))!
@@ -650,6 +673,13 @@ func connection(hook: String, strangerHook: String) {
     check(store.asks.isEmpty && hungUp == 1, "beendeter Hook räumt die Anfrage weg")
 
     // App nicht da: Hook endet sofort und stumm
+    // Schalter vom Start: nur die vier bekannten, und nur harmlose Werte
+    func launched(_ id: String, _ env: [String: String]) -> [String: String]? { let (p, _) = run(event("PreToolUse", id, tool: "Read"), wait: false, env: env); spin { !p.isRunning && store.sessions[id] != nil }; return store.sessions[id]?.launch }
+    check(launched("l1", ["DISABLE_AUTO_COMPACT": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500k", "ANDERES": "geheim"]) == ["DISABLE_AUTO_COMPACT": "1", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500k"], "Schalter kommen an, sonst nichts")
+    check(launched("l2", ["DISABLE_COMPACT": "1 2", "DISABLE_AUTO_COMPACT": "", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1\n2", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": String(repeating: "9", count: 13)]) == [:], "seltsame Werte bleiben draußen")
+    let all = Dictionary(uniqueKeysWithValues: AutoCompact.switches.map { ($0, "123456789012") }); check(launched("l3", all.merging(["__CFBundleIdentifier": String(repeating: "b", count: 250)]) { $1 }) == all, "auch die längste Kopfzeile passt")
+    check(launched("l4", ["__CFBundleIdentifier": "com.x.y"]) == [:] && store.sessions["l4"]?.app == "com.x.y", "ohne Schalter wie bisher")
+
     let (p4, o4) = run(event("PermissionRequest", tool: "Bash", input: ["command": "ls"]), wait: true, env: ["TOUCHPET_DIR": "/nonexistent"])
     spin(2) { !p4.isRunning }
     check(!p4.isRunning && p4.terminationStatus == 0 && o4.fileHandleForReading.readDataToEndOfFile().isEmpty, "ohne App passiert nichts")

@@ -61,6 +61,8 @@ final class HookServer {
     private var accepting: DispatchSourceRead?
     private let queue = DispatchQueue(label: "touchpet.hooks", qos: .userInitiated, attributes: .concurrent)
     private static let maxBytes = 32 << 20
+    /// Unter diesem Namen stehen die Schalter vom Start in der Meldung.
+    static let launchKey = "touchpet_launch"
 
     enum Failure: Error { case alreadyRunning, setup(String) }
 
@@ -106,28 +108,31 @@ final class HookServer {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         queue.async {
-            guard let (app, body) = Self.readMessage(fd),
-                  let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { Darwin.close(fd); return }
+            guard let (app, launch, body) = Self.readMessage(fd),
+                  var json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { Darwin.close(fd); return }
+            json[Self.launchKey] = launch
             DispatchQueue.main.async { handler(json, app, Line(fd)) }
         }
     }
 
-    /// "<Länge> <Bundle-ID>\n" und dann genau so viele Bytes JSON.
-    private static func readMessage(_ fd: Int32) -> (String, Data)? {
+    /// "<Länge> <Bundle-ID>[ NAME=Wert …]\n" und dann genau so viele Bytes JSON.
+    private static func readMessage(_ fd: Int32) -> (app: String, launch: [String: String], Data)? {
         var head = [UInt8](), c: UInt8 = 0
         while read(fd, &c, 1) == 1, c != 10 {
             head.append(c)
-            if head.count > 290 { return nil }
+            if head.count > 470 { return nil }
         }
-        let parts = String(decoding: head, as: UTF8.self).split(separator: " ", maxSplits: 1).map(String.init)
-        guard c == 10, parts.count == 2, let len = Int(parts[0]), len > 0, len <= maxBytes else { return nil }
+        let parts = String(decoding: head, as: UTF8.self).split(separator: " ").map(String.init)
+        guard c == 10, parts.count >= 2, let len = Int(parts[0]), len > 0, len <= maxBytes else { return nil }
         var body = Data(count: len), got = 0
         while got < len {
             let n = body.withUnsafeMutableBytes { read(fd, $0.baseAddress! + got, len - got) }
             guard n > 0 else { return nil }
             got += n
         }
-        return (parts[1], body)
+        var launch: [String: String] = [:]
+        for p in parts.dropFirst(2) { if let i = p.firstIndex(of: "="), AutoCompact.switches.contains(String(p[..<i])) { launch[String(p[..<i])] = String(p[p.index(after: i)...]) } }
+        return (parts[1], launch, body)
     }
 
     fileprivate static func writeAll(_ fd: Int32, _ data: Data) {
